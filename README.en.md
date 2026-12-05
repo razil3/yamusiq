@@ -13,96 +13,70 @@ Keyboard-first Yandex Music terminal client for macOS (Apple Silicon / Intel) an
 
 ## Quick install
 
-Choose your system. On first launch, yamusiq helps you sign in to Yandex Music.
-
-### macOS · Apple Silicon / Intel
-
-**macOS 11.0+**, [Homebrew](https://brew.sh/) and FFmpeg. The installer selects your Mac's architecture automatically.
+**One command for macOS and Linux:**
 
 ```sh
-brew install ffmpeg
 curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | sh
+```
+
+Then start the player:
+
+```sh
 yamusiq
 ```
+
+The installer detects your system and architecture, downloads a prebuilt release
+and verifies its SHA256 checksum. No Rust toolchain or compilation required.
+If FFmpeg or ALSA is missing, it offers to install dependencies using your
+package manager and asks for confirmation. The player helps you sign in to
+Yandex Music on first launch.
+
+| System | Support | Dependencies |
+| --- | --- | --- |
+| macOS | 11.0+, Apple Silicon / Intel | FFmpeg via [Homebrew](https://brew.sh/) |
+| Linux | amd64 / arm64, glibc ≥ 2.36 — e.g. Debian 12+ / Ubuntu 24.04+ | FFmpeg and ALSA (`libasound2` / `libasound2t64`); apt, dnf or pacman |
 
 <details>
-<summary>Install locations, updates and configuration</summary>
+<summary>Install locations, updates and options</summary>
 
-The app is installed in `~/Applications/yamusiq.app`; the command goes in
-`/usr/local/bin/yamusiq`, or `~/.local/bin/yamusiq` if the former is not writable.
-If the command is not found, add the directory to `PATH`:
+- **macOS:** `~/Applications/yamusiq.app`. Keep the complete bundle.
+  Double-clicking opens the player in Terminal; there is no separate Dock icon.
+  The signature is local (ad-hoc), without Apple notarization.
+- **Linux:** `~/.local/opt/yamusiq/`, with a separate directory for each install.
+  The command links to the launcher, which checks FFmpeg and ALSA. Keep it
+  together with `libexec/`. Previous installations are preserved.
+- **The `yamusiq` command:** `/usr/local/bin` if writable, otherwise
+  `~/.local/bin`. The installer prints its exact location.
+
+If the command is not found, add this to `~/.bashrc` or `~/.zshrc`:
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Rerun the install command to update. Override directories with `YAMUSIQ_APP_DIR`
-and `YAMUSIQ_BIN_DIR`, or pin a release with `YAMUSIQ_VERSION=vX.Y.Z`.
-The installer verifies the archive against `SHA256SUMS` when available and checks
-the app signature. The signature is local (ad-hoc), without Apple notarization;
-browser downloads may require Gatekeeper approval.
+Rerun the same install command to update. Your settings and music library are preserved.
 
-The command opens the player in your current terminal; double-clicking `.app`
-opens it in Terminal. There is no separate Dock icon. Keep the complete `.app`
-bundle: it supplies the app's identity and system media icon.
+| Variable | Purpose |
+| --- | --- |
+| `YAMUSIQ_VERSION=v1.3.0` | Install a specific release instead of the latest |
+| `YAMUSIQ_BIN_DIR` | Directory for the `yamusiq` command |
+| `YAMUSIQ_APP_DIR` | Parent directory for the macOS `.app` or Linux installations |
+| `YAMUSIQ_INSTALL_DEPS=1` / `0` | Allow / refuse missing dependency installation without a prompt |
+
+With `curl … | sh`, set variables on the `sh` command, for example:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | YAMUSIQ_VERSION=v1.3.0 sh
+```
+
+The installer does not install Homebrew itself; visit [brew.sh](https://brew.sh/)
+if needed. Linux package installation may require `sudo`. Without a terminal
+for confirmation, dependency installation stops unless you explicitly set
+`YAMUSIQ_INSTALL_DEPS=1`.
+
+[Manual installation and Linux source builds](docs/linux.md).
 
 </details>
-
-### Linux · amd64 / arm64
-
-**glibc ≥ 2.36**, for example Debian 12+ or Ubuntu 24.04+.
-Install the dependencies for your distribution:
-
-```sh
-# Debian 12
-sudo apt-get update
-sudo apt-get install curl ffmpeg libasound2
-```
-
-```sh
-# Ubuntu 24.04+ / Debian 13+
-sudo apt-get update
-sudo apt-get install curl ffmpeg libasound2t64
-```
-
-Then install the prebuilt **1.3.0** release — no Rust toolchain or compilation
-needed. These commands select your architecture, download the archive and
-verify its SHA256 checksum:
-
-```sh
-(
-set -eu
-case "$(uname -m)" in
-  x86_64) arch=amd64 ;;
-  aarch64|arm64) arch=arm64 ;;
-  *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
-esac
-version=1.3.0
-base="https://github.com/razil3/yamusiq/releases/download/v$version"
-archive="yamusiq-$version-linux-$arch.tar.gz"
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-curl -fsSL "$base/$archive" -o "$work/$archive"
-curl -fsSL "$base/SHA256SUMS" -o "$work/SHA256SUMS"
-grep -F "  $archive" "$work/SHA256SUMS" > "$work/checksum"
-(cd "$work" && sha256sum -c checksum)
-mkdir -p "$HOME/.local/opt" "$HOME/.local/bin"
-install_dir=$(mktemp -d "$HOME/.local/opt/yamusiq-$version.XXXXXX")
-tar -xzf "$work/$archive" -C "$install_dir"
-ln -sfnT "$install_dir/yamusiq" "$HOME/.local/bin/yamusiq"
-)
-export PATH="$HOME/.local/bin:$PATH"
-yamusiq
-```
-
-The player is installed in a separate directory under `~/.local/opt/`, with a
-command in `~/.local/bin/`. Add `export PATH="$HOME/.local/bin:$PATH"` to your
-`~/.bashrc` or `~/.zshrc` to keep the command available in new terminals.
-
-**Run `yamusiq`, not `libexec/yamusiq`.** The launcher checks FFmpeg and ALSA
-(`libasound2` / `libasound2t64`) and explains what to install if needed.
-Do not move the launcher away from its `libexec/` directory.
-[Other distributions, manual installation and building from source](docs/linux.md).
 
 ## Run and controls
 

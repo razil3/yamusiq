@@ -21,7 +21,28 @@ and --version. Invoke `yamusiq`, not the internal `libexec/yamusiq` binary.
 
 ## Install
 
-Extract the entire archive into a permanent directory, then optionally
+Use the same installer as macOS; it detects Linux and selects amd64 or arm64:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | sh
+yamusiq
+```
+
+The installer requires the release's SHA256 manifest, verifies the archive,
+and installs the entire launcher + `libexec/` layout under
+`~/.local/opt/yamusiq/`. It links `yamusiq` into `/usr/local/bin` if writable,
+otherwise `~/.local/bin`. It prints the selected paths and PATH instructions.
+Rerun the same command to update; previous Linux installations are preserved.
+
+If dependencies are missing, the installer asks for confirmation on the
+terminal before using apt, dnf or pacman (with sudo if needed). To explicitly
+allow this in a noninteractive install, pass `YAMUSIQ_INSTALL_DEPS=1` to `sh`;
+use `0` to refuse package installation. The launcher itself never installs
+packages. Settings and music files are not changed by installation.
+
+### Manual installation
+
+Alternatively, extract the entire archive into a permanent directory and
 symlink its launcher into your PATH. Do not copy the launcher on its own:
 
 ```sh
