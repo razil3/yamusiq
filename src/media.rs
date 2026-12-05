@@ -1,6 +1,8 @@
 //! System media controls. Native callbacks only enqueue commands; the TUI
 //! owns playback, queue changes and radio feedback on its existing thread.
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(any(target_os = "macos", test))]
+use std::time::Instant;
 
 #[cfg(target_os = "macos")]
 mod artwork;
@@ -9,6 +11,8 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::Controls;
 
+// Only the macOS backend produces these commands; Linux currently polls a stub.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Play,
@@ -73,11 +77,13 @@ impl Snapshot {
 
 /// Publish state changes/seeks immediately, but do not flood the framework
 /// with wall-clock progress every TUI frame. macOS extrapolates at playbackRate.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Default)]
 struct Publication {
     last: Option<(Snapshot, Instant)>,
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl Publication {
     fn due(&mut self, snapshot: &Snapshot, now: Instant) -> bool {
         let publish = self.last.as_ref().is_none_or(|(last, at)| {

@@ -41,6 +41,15 @@ Bundles have a local ad-hoc signature, without Apple notarization. Installation
 through `curl` normally needs no manual signing; browser downloads may require
 Gatekeeper approval.
 
+## Linux (amd64 / arm64)
+
+Separate Linux archives can be built with `scripts/dist-linux.sh`; the macOS
+installer above does not install them. Requires glibc ≥ 2.36, FFmpeg and
+`libasound2` / `libasound2t64`. The `yamusiq` launcher checks dependencies
+before starting and provides installation hints. Keep the entire archive
+layout: `libexec/yamusiq` must remain next to the launcher.
+[Installation, requirements and build verification](docs/linux.md).
+
 ## Run and controls
 
 ```sh

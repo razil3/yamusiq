@@ -361,8 +361,8 @@ mod tests {
             assert_ne!(child_group, ps("pgid", std::process::id()), "ffmpeg is in another session");
             let (ours, theirs) = (ps("tty", std::process::id()), ps("tty", child.id()));
             // Only meaningful when the test itself runs on a terminal.
-            if ours != "??" && !ours.is_empty() {
-                assert_eq!(theirs, "??", "ffmpeg has no controlling terminal (ours: {ours})");
+            if !matches!(ours.as_str(), "?" | "??" | "") {
+                assert!(matches!(theirs.as_str(), "?" | "??"), "ffmpeg has no controlling terminal (ours: {ours}, theirs: {theirs})");
             }
         }
         for _ in 0..200 {

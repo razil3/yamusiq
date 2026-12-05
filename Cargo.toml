@@ -8,7 +8,7 @@ repository = "https://github.com/razil3/yamusiq"
 readme = "README.md"
 keywords = ["yandex-music", "music", "tui", "terminal", "player"]
 categories = ["command-line-utilities", "multimedia::audio"]
-include = ["src/**", "Cargo.toml", "Cargo.lock", "README.md", "README.en.md", "docs/preview_ru.png", "docs/badges/*.svg", "assets/macos/**", "scripts/*.sh", ".cargo/config.toml"]
+include = ["src/**", "Cargo.toml", "Cargo.lock", "README.md", "README.en.md", "docs/preview_ru.png", "docs/linux.md", "docs/badges/*.svg", "assets/macos/**", "scripts/*.sh", "scripts/linux.Dockerfile", ".cargo/config.toml"]
 
 [dependencies]
 anyhow = "1"

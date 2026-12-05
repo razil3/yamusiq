@@ -3493,8 +3493,10 @@ mod tests {
         extra.id = "extra".into();
         let next = a.entries.len();
         let cursor = likes::Cursor { id: 99, refs: vec!["ref".into(); next + 1], next };
-        a.likes_list = Some(cursor.clone());
         press_wait(&mut a, KeyCode::Char('s'));
+        // Install the synthetic cursor after settling the artist request: ticks
+        // would otherwise prefetch it from FakeService and race this page.
+        a.artist_likes_parent.as_mut().unwrap().cursor = Some(cursor.clone());
         a.finish_likes_page(&cursor, Ok(Outcome::LikesPage(likes::Page {
             tracks: vec![extra.clone()], refs: None, next: next + 1,
         })));

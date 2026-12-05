@@ -9,6 +9,7 @@ pub struct Preview {
 }
 
 impl Preview {
+    #[cfg(any(target_os = "macos", test))]
     pub fn from_luma(pixels: [u8; SIDE * SIDE]) -> Self {
         let mut sorted = pixels;
         sorted.sort_unstable();
