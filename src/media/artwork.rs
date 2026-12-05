@@ -1,5 +1,5 @@
 //! Independent, latest-request-only artwork worker. Never sends account tokens.
-//! Only compressed JPEG/PNG bytes cross threads; AppKit stays on the TUI thread.
+//! Only bounded JPEG/PNG bytes cross threads; decoding is shared across platforms.
 use std::{
     collections::VecDeque,
     io::Read,
@@ -44,7 +44,7 @@ fn image_url(uri: &str) -> Option<String> {
     Some(url.into())
 }
 
-/// Inspect dimensions before asking AppKit to decode. Covers are requested at
+/// Inspect dimensions before decoding. Covers are requested at
 /// 600px; reject unexpected large images and non-raster formats (e.g. SVG).
 fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -170,7 +170,7 @@ impl Loader {
             .build();
         Self::with_fetch(move |url| download(&agent, url))
     }
-    fn with_fetch(fetch: impl Fn(&str) -> Option<Bytes> + Send + 'static) -> Self {
+    pub(super) fn with_fetch(fetch: impl Fn(&str) -> Option<Bytes> + Send + 'static) -> Self {
         let shared = Arc::new(Shared::default());
         let worker = shared.clone();
         // Failure to start optional artwork must not stop audio or the TUI.
@@ -337,6 +337,45 @@ mod tests {
                 .timeout(Duration::from_secs(3))
                 .build();
             assert_eq!(download(&agent, &url).is_some(), status == 200);
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn http_worker_delivers_real_png_and_jpeg_to_the_preview_loader() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        for format in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
+            let image = crate::cover::tests::encoded_fixture(format);
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/cover", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                    assert!(request.len() < 8192);
+                }
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", image.len()).unwrap();
+                stream.write_all(&image).unwrap();
+            });
+            let agent = ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(3)).build();
+            let mut loader = super::super::PreviewLoader {
+                preview: None,
+                loader: Some(Loader::with_fetch(move |_| download(&agent, &url))),
+            };
+            loader.request(Some("avatars.yandex.net/get-music-content/fixture/%%"));
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while loader.preview.is_none() {
+                loader.poll();
+                assert!(Instant::now() < deadline, "HTTP image never reached the preview");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let preview = loader.preview.unwrap();
+            assert!((0..16).any(|y| (0..32).any(|x| preview.cell(x, y, 32, 16).0 != '\u{2800}')));
             server.join().unwrap();
         }
     }

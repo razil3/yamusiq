@@ -1159,6 +1159,19 @@ mod tests {
         assert!(render(&a, 160, 50).contains("Пока недоступен"));
     }
 
+    #[test]
+    fn real_raster_images_render_as_braille_on_home_and_playing_track() {
+        let preview = crate::cover::decode(include_bytes!("../../assets/macos/AppIcon.png")).unwrap();
+        let mut a = playing_at(37);
+        a.cover_preview = Some((a.current_track().unwrap().id.clone(), preview.clone()));
+        let has_braille = |text: &str| text.chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c));
+        assert!(has_braille(&render(&a, 160, 50)), "decoded playing cover is visible");
+        a.load_home();
+        settle(&mut a);
+        for index in 0..3 { a.home.set_preview(index, preview.clone()); }
+        assert!(has_braille(&render(&a, 160, 50)), "decoded Home covers are visible");
+    }
+
     /// Offline Home snapshot: optional image bytes, no catalogue or playback I/O.
     #[test]
     #[ignore]
@@ -1168,7 +1181,6 @@ mod tests {
         settle(&mut a);
         a.focus = crate::app::Focus::List;
         a.selected = 1;
-        #[cfg(target_os = "macos")]
         if let Ok(path) = std::env::var("YAMUSIQ_PREVIEW_IMAGE") {
             let bytes = std::fs::read(path).unwrap();
             let preview = crate::media::preview_for_test(&bytes).unwrap();
@@ -1196,7 +1208,6 @@ mod tests {
     fn dump_screen() {
         let at = std::env::var("YAMUSIQ_DUMP_AT").ok().and_then(|s| s.parse().ok()).unwrap_or(37);
         let mut a = playing_at(at);
-        #[cfg(target_os = "macos")]
         if let Ok(path) = std::env::var("YAMUSIQ_PREVIEW_IMAGE") {
             let bytes = std::fs::read(path).unwrap();
             let id = a.current_track().unwrap().id.clone();

@@ -15,7 +15,7 @@ use objc2::{
     runtime::AnyObject,
 };
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBitmapImageRep, NSColorSpace, NSEventMask,
+    NSApplication, NSApplicationActivationPolicy, NSEventMask,
     NSImage,
 };
 use objc2_foundation::{
@@ -66,34 +66,7 @@ fn make_artwork(bytes: &[u8]) -> Option<Retained<MPMediaItemArtwork>> {
 }
 
 pub(super) fn make_preview(bytes: &[u8]) -> Option<Arc<crate::cover::Preview>> {
-    let bitmap = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(bytes))?;
-    let width = bitmap.pixelsWide();
-    let height = bitmap.pixelsHigh();
-    if width <= 0 || height <= 0 || width > 1200 || height > 1200 {
-        return None;
-    }
-    const SIDE: usize = crate::cover::SIDE;
-    let space = NSColorSpace::sRGBColorSpace();
-    let mut pixels = [0u8; SIDE * SIDE];
-    for y in 0..SIDE {
-        for x in 0..SIDE {
-            let mut luma = 0.0;
-            for dy in 0..2 {
-                for dx in 0..2 {
-                    let px = (((x * 4 + dx * 2 + 1) as isize * width) / (SIDE * 4) as isize).min(width - 1);
-                    let py = (((y * 4 + dy * 2 + 1) as isize * height) / (SIDE * 4) as isize).min(height - 1);
-                    let color = bitmap.colorAtX_y(px, py)?.colorUsingColorSpace(&space)?;
-                    luma += (0.2126 * color.redComponent()
-                        + 0.7152 * color.greenComponent()
-                        + 0.0722 * color.blueComponent())
-                        * color.alphaComponent();
-                }
-            }
-            pixels[y * SIDE + x] =
-                (luma * 255.0 / 4.0).round().clamp(0.0, 255.0) as u8;
-        }
-    }
-    Some(Arc::new(crate::cover::Preview::from_luma(pixels)))
+    crate::cover::decode(bytes)
 }
 
 const COMMANDS: [Command; 6] = [

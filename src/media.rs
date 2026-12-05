@@ -4,7 +4,6 @@ use std::time::Duration;
 #[cfg(any(target_os = "macos", test))]
 use std::time::Instant;
 
-#[cfg(target_os = "macos")]
 mod artwork;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -103,18 +102,23 @@ impl Publication {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub struct Controls;
+pub struct Controls {
+    cover: PreviewLoader,
+}
 #[cfg(not(target_os = "macos"))]
 impl Controls {
     pub fn new() -> Self {
-        Self
+        Self { cover: PreviewLoader::default() }
     }
     pub fn poll(&self) -> Vec<Command> {
         Vec::new()
     }
-    pub fn update(&mut self, _: &Snapshot) {}
+    pub fn update(&mut self, snapshot: &Snapshot) {
+        self.cover.request(snapshot.track.as_ref().and_then(|t| t.cover_uri.as_deref()));
+        self.cover.poll();
+    }
     pub fn preview(&self) -> Option<std::sync::Arc<crate::cover::Preview>> {
-        None
+        self.cover.preview.clone()
     }
 }
 
@@ -123,37 +127,85 @@ impl Controls {
 #[derive(Default)]
 pub struct PreviewLoader {
     pub preview: Option<std::sync::Arc<crate::cover::Preview>>,
-    #[cfg(target_os = "macos")]
     loader: Option<artwork::Loader>,
 }
 impl PreviewLoader {
     pub fn request(&mut self, uri: Option<&str>) {
-        #[cfg(target_os = "macos")]
-        {
-            if uri.is_none() && self.loader.is_none() { return; }
-            let loader = self.loader.get_or_insert_with(artwork::Loader::new);
-            if loader.request(uri) { self.preview = None; }
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = uri;
+        if uri.is_none() && self.loader.is_none() { return; }
+        let loader = self.loader.get_or_insert_with(artwork::Loader::new);
+        if loader.request(uri) { self.preview = None; }
     }
 
     pub fn poll(&mut self) {
-        #[cfg(target_os = "macos")]
         if let Some(bytes) = self.loader.as_ref().and_then(artwork::Loader::poll) {
-            self.preview = objc2::rc::autoreleasepool(|_| bytes.as_deref().and_then(macos::make_preview));
+            self.preview = bytes.as_deref().and_then(crate::cover::decode);
         }
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 pub(crate) fn preview_for_test(bytes: &[u8]) -> Option<std::sync::Arc<crate::cover::Preview>> {
-    macos::make_preview(bytes)
+    crate::cover::decode(bytes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fixture_loader(bytes: Vec<u8>) -> PreviewLoader {
+        PreviewLoader {
+            preview: None,
+            loader: Some(artwork::Loader::with_fetch(move |_| Some(bytes.clone().into()))),
+        }
+    }
+
+    fn wait_for_preview(loader: &mut PreviewLoader) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while loader.preview.is_none() {
+            loader.poll();
+            assert!(Instant::now() < deadline, "image worker never produced a preview");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn image_worker_decodes_png_jpeg_and_clears_changed_or_removed_covers() {
+        for format in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
+            let mut loader = fixture_loader(crate::cover::tests::encoded_fixture(format));
+            loader.request(Some("avatars.yandex.net/get-music-content/first/%%"));
+            wait_for_preview(&mut loader);
+            let first = loader.preview.clone().unwrap();
+            loader.request(Some("avatars.yandex.net/get-music-content/first/%%"));
+            assert!(std::sync::Arc::ptr_eq(&first, loader.preview.as_ref().unwrap()));
+            loader.request(Some("avatars.yandex.net/get-music-content/second/%%"));
+            assert!(loader.preview.is_none(), "old image disappears immediately");
+            wait_for_preview(&mut loader);
+            loader.request(None);
+            assert!(loader.preview.is_none());
+            loader.request(Some("https://evil.test/cover.png"));
+            loader.poll();
+            assert!(loader.preview.is_none());
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn linux_playing_track_fetches_and_publishes_a_real_cover() {
+        let mut controls = Controls {
+            cover: fixture_loader(include_bytes!("../assets/macos/AppIcon.png").to_vec()),
+        };
+        let mut state = snapshot();
+        state.track.as_mut().unwrap().cover_uri = Some("avatars.yandex.net/get-music-content/track/%%".into());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while controls.preview().is_none() {
+            controls.update(&state);
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        state.track = None;
+        controls.update(&state);
+        assert!(controls.preview().is_none());
+    }
 
     fn snapshot() -> Snapshot {
         Snapshot {
