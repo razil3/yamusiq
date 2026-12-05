@@ -7,7 +7,7 @@
 
 [English](README.en.md) · **Версия 1.3.0**
 
-Клиент Яндекс Музыки для терминала с управлением с клавиатуры. macOS на Apple Silicon и Intel.
+Клиент Яндекс Музыки для терминала с управлением с клавиатуры. macOS на Apple Silicon и Intel / Linux (amd64/arm64)
 
 ![yamusiq — плеер в терминале](docs/preview_ru.png)
 
