@@ -564,6 +564,7 @@ fn draw_help(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
             continue;
         }
         let key_str = format!("{k:<key_w$}  ");
+        let key_pad = format!("{:key_w$}  ", "");
         let wrapped = wrap_text(d, desc_max);
         for (i, line) in wrapped.iter().enumerate() {
             if i == 0 {
@@ -573,7 +574,7 @@ fn draw_help(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
                 ]));
             } else {
                 lines.push(Line::from(Span::styled(
-                    format!("{:key_w$}{}", " ", line),
+                    format!("{key_pad}{line}"),
                     Style::default().fg(p.text),
                 )));
             }

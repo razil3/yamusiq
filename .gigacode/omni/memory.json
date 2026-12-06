@@ -1,0 +1,63 @@
+{
+ "schemaVersion": 1,
+ "files": {
+  "f5e683faad7de5be33bbd2054": {
+   "fileId": "f5e683faad7de5be33bbd2054",
+   "rootFileId": "f5e683faad7de5be33bbd2054",
+   "fileRef": "/Users/leimondo/.gigacode/tmp/clipboard/clipboard-1796601197534-0.png",
+   "origin": "user",
+   "currentVersionId": "vd4f31484bc841b24f1030986",
+   "createdAt": "2026-12-06T23:53:36.021Z"
+  },
+  "f57e23b649c0b00ba905c972d": {
+   "fileId": "f57e23b649c0b00ba905c972d",
+   "rootFileId": "f57e23b649c0b00ba905c972d",
+   "fileRef": "/Users/leimondo/.gigacode/tmp/clipboard/clipboard-1796601378023-0.png",
+   "origin": "user",
+   "currentVersionId": "v1a9630b32a8324c6a529cb43",
+   "createdAt": "2026-12-06T23:56:53.640Z"
+  }
+ },
+ "versions": {
+  "vd4f31484bc841b24f1030986": {
+   "fileVersionId": "vd4f31484bc841b24f1030986",
+   "fileId": "f5e683faad7de5be33bbd2054",
+   "sha256": "5bca675c9452cb3ea3d09eb0ebac4b1bf945549d820a428ce86ae9c1d53bd784",
+   "mediaType": "image",
+   "metadata": {},
+   "sizeBytes": 470611,
+   "mimeType": "image/png",
+   "source": {
+    "protocol": "local",
+    "locator": "clipboard-1796601197534-0.png"
+   },
+   "recognition": {
+    "ingestionConfigHash": "20ec8679559ba3d1bbcb7162ba2cc10b1f61777429883972b3834913961ff155",
+    "detectorVersion": "gigacode-static-image-sniff-and-decode/1",
+    "probeStatus": "partial"
+   },
+   "createdAt": "2026-12-06T23:53:36.021Z"
+  },
+  "v1a9630b32a8324c6a529cb43": {
+   "fileVersionId": "v1a9630b32a8324c6a529cb43",
+   "fileId": "f57e23b649c0b00ba905c972d",
+   "sha256": "643fc2138fd519963509321f21066aec32a2f5bdb28f0736872be2aae71aa079",
+   "mediaType": "image",
+   "metadata": {},
+   "sizeBytes": 512608,
+   "mimeType": "image/png",
+   "source": {
+    "protocol": "local",
+    "locator": "clipboard-1796601378023-0.png"
+   },
+   "recognition": {
+    "ingestionConfigHash": "20ec8679559ba3d1bbcb7162ba2cc10b1f61777429883972b3834913961ff155",
+    "detectorVersion": "gigacode-static-image-sniff-and-decode/1",
+    "probeStatus": "partial"
+   },
+   "createdAt": "2026-12-06T23:56:53.640Z"
+  }
+ },
+ "executions": {},
+ "entries": {}
+}
