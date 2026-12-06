@@ -5,7 +5,7 @@
 [![Rust](docs/badges/rust.svg)](https://www.rust-lang.org/)
 [![crates.io](docs/badges/cargo.svg)](https://crates.io/crates/yamusiq)
 
-[English](README.en.md) · **Версия 1.3.0**
+[English](README.en.md) · **Версия 1.3.1**
 
 Клиент Яндекс Музыки для терминала с управлением с клавиатуры. macOS на Apple Silicon и Intel / Linux (amd64/arm64)
 
@@ -33,7 +33,7 @@ yamusiq
 | Система | Поддержка | Зависимости |
 | --- | --- | --- |
 | macOS | 11.0+, Apple Silicon / Intel | FFmpeg через [Homebrew](https://brew.sh/) |
-| Linux | amd64 / arm64, glibc ≥ 2.36 — например, Debian 12+ / Ubuntu 24.04+ | FFmpeg и ALSA (`libasound2` / `libasound2t64`); apt, dnf или pacman |
+| Linux | amd64 / arm64, glibc ≥ 2.36 — например, Debian 12+ / Ubuntu 24.04+ | FFmpeg, ALSA (`libasound2` / `libasound2t64`) и `xsel` (для копирования ссылок); apt, dnf или pacman |
 
 <details>
 <summary>Каталоги установки, обновление и параметры</summary>
@@ -57,7 +57,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 | Переменная | Назначение |
 | --- | --- |
-| `YAMUSIQ_VERSION=v1.3.0` | Установить конкретный релиз вместо последнего |
+| `YAMUSIQ_VERSION=v1.3.1` | Установить конкретный релиз вместо последнего |
 | `YAMUSIQ_BIN_DIR` | Каталог команды `yamusiq` |
 | `YAMUSIQ_APP_DIR` | Каталог `.app` на macOS или установок плеера на Linux |
 | `YAMUSIQ_INSTALL_DEPS=1` / `0` | Разрешить / запретить установку недостающих зависимостей без вопроса |
@@ -65,7 +65,7 @@ export PATH="$HOME/.local/bin:$PATH"
 При `curl … | sh` переменные задавайте команде `sh`, например:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | YAMUSIQ_VERSION=v1.3.0 sh
+curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | YAMUSIQ_VERSION=v1.3.1 sh
 ```
 
 Homebrew установщик не устанавливает: если его нет, откройте [brew.sh](https://brew.sh/).
@@ -96,6 +96,7 @@ yamusiq --help      # все ключи командной строки
 | `--remove-all-downloaded` | Удалить всё сохранённое после подтверждения; добавьте `--yes` для скриптов |
 
 Для воспроизведения нужен `ffmpeg` в `PATH`; на Linux — также ALSA (см. установку выше).
+Для копирования ссылок на треки (`u`) на Linux нужен `xsel` (либо `xclip` или `wl-copy`).
 
 ### Вход
 
@@ -119,7 +120,7 @@ yamusiq пишет, где взять ключ, и завершается.
 | `f` | поиск (введите, `Enter` — запуск, `Esc` — отмена) |
 | `p` / `w` / `l` / `d` | плейлисты / моя волна / лайки / сохранённое (локальная медиатека) |
 | `W` | запустить Волну по выделенному треку (вне списка — по играющему) |
-| `u` | скопировать публичную ссылку на трек в буфер обмена macOS |
+| `u` | скопировать публичную ссылку на трек в буфер обмена (macOS и Linux) |
 | `O` (Shift+o) | модальное окно: вставить ссылку или ID, `Enter` — открыть и играть, `Esc` — отменить |
 | `s` / `S` | исполнитель выделенного трека (если песни в списке не выбрано — играющего): популярное / все треки |
 | `o` | качество потока: best (FLAC без потерь) → high (AAC 256) → normal (AAC 192) → data saver (HE-AAC 64); применяется сразу и запоминается |
@@ -236,6 +237,11 @@ Alacritty). При входе в плеер yamusiq задаёт фону тер
 - При запуске через `.app` окно разворачивается на рабочую область экрана, без полноэкранного режима.
 - Иконка приложения в системных медиапанелях, без отдельной иконки в Dock.
 
+### Системное управление Linux (MPRIS)
+
+- Play / Pause, предыдущий и следующий трек, перемотка через системные медиаклавиши и панели рабочего стола (MPRIS; работает и с `playerctl`).
+- Название, исполнитель, альбом, обложка и прогресс трека в Now Playing.
+
 ## Сборка из исходников
 
 Нужен Rust с поддержкой edition 2024 и FFmpeg в `PATH`:
@@ -246,10 +252,10 @@ cd yamusiq
 cargo run --release --locked
 ```
 
-После публикации 1.3.0 на crates.io доступна установка через Cargo:
+После публикации 1.3.1 на crates.io доступна установка через Cargo:
 
 ```sh
-cargo install yamusiq --version 1.3.0 --locked
+cargo install yamusiq --version 1.3.1 --locked
 ```
 
 При `cargo run` и обычном `cargo install` медиакнопки и перемотка работают, но
@@ -314,8 +320,8 @@ native-архив и отклонение намеренно повреждён�
 - `src/timing.rs` — необязательная диагностика задержек: только названия этапов и длительности;
 - `src/home.rs` — персональные подборки Главной: «Дежавю», «Плейлист дня», «Тайник»;
 - `src/radio.rs` — пачки рекомендаций, события feedback и ID исходной пачки для каждого трека;
-- `src/media.rs`, `src/media/macos.rs` — системные медиакоманды macOS и метаданные Now Playing;
-- `src/links.rs` — публичные ссылки на треки, разбор ID и буфер обмена macOS;
+- `src/media.rs`, `src/media/macos.rs`, `src/media/linux.rs` — системные медиакоманды macOS, MPRIS на Linux и метаданные Now Playing;
+- `src/links.rs` — публичные ссылки на треки, разбор ID и буфер обмена (macOS и Linux);
 - `src/likes.rs` — метаданные страниц избранного и стабильные упорядоченные списки ID;
 - `src/i18n.rs` — русский (по умолчанию) и английский интерфейс, русские числительные, отображение ЙЦУКЕН → QWERTY;
 - `src/ui/` — отрисовка: `mod.rs` (раскладка и панели), `visualizer.rs` (визуализатор и оверлей текста), `parts.rs` (шапка, полосы, индикаторы, карточка), `home.rs` (карточки Главной);

@@ -1,7 +1,8 @@
 # Linux builds
 
 Supports amd64 (x86_64) and arm64 (aarch64). Requires glibc 2.36+
-(Debian 12+, Ubuntu 24.04+), FFmpeg and ALSA runtime libraries.
+(Debian 12+, Ubuntu 24.04+), FFmpeg and ALSA runtime libraries, plus `xsel`
+(or `xclip`/`wl-copy`) to copy track links.
 
 ## Dependencies
 
@@ -9,11 +10,11 @@ Debian 12:
 
 ```sh
 sudo apt-get update
-sudo apt-get install ffmpeg libasound2
+sudo apt-get install ffmpeg libasound2 xsel
 ```
 
 Ubuntu 24.04+ / newer Debian releases: install `libasound2t64` instead.
-Fedora / Arch: the ALSA package is `alsa-lib`; install FFmpeg as well.
+Fedora / Arch: the ALSA package is `alsa-lib`; install FFmpeg and `xsel` as well.
 The launcher checks that FFmpeg runs and that the executable's shared
 libraries (including `libasound.so.2`) resolve before starting the player.
 No packages are installed automatically. The check also runs for --help
@@ -47,7 +48,7 @@ symlink its launcher into your PATH. Do not copy the launcher on its own:
 
 ```sh
 mkdir -p ~/.local/opt/yamusiq ~/.local/bin
-tar -xzf yamusiq-1.3.0-linux-arm64.tar.gz -C ~/.local/opt/yamusiq
+tar -xzf yamusiq-1.3.1-linux-arm64.tar.gz -C ~/.local/opt/yamusiq
 ln -s ~/.local/opt/yamusiq/yamusiq ~/.local/bin/yamusiq
 yamusiq --version
 yamusiq
@@ -57,7 +58,7 @@ For amd64 use the `linux-amd64` archive instead. Choose an empty install
 directory, or back up an existing installation before replacing files.
 Ensure `~/.local/bin` is in PATH. The first interactive launch signs in to
 Yandex Music. Config: `~/.config/yamusiq`; library: `~/Library/yamusiq`.
-macOS desktop media controls are not implemented on Linux.
+System media controls use MPRIS on Linux (media keys, desktop panels, `playerctl`); macOS uses its own native controls.
 
 ## Build and verification
 

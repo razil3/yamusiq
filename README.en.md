@@ -5,7 +5,7 @@
 [![Rust](docs/badges/rust.svg)](https://www.rust-lang.org/)
 [![crates.io](docs/badges/cargo.svg)](https://crates.io/crates/yamusiq)
 
-[Русский](README.md) · **Version 1.3.0**
+[Русский](README.md) · **Version 1.3.1**
 
 Keyboard-first Yandex Music terminal client for macOS (Apple Silicon / Intel) and Linux (amd64 / arm64).
 
@@ -34,7 +34,7 @@ Yandex Music on first launch.
 | System | Support | Dependencies |
 | --- | --- | --- |
 | macOS | 11.0+, Apple Silicon / Intel | FFmpeg via [Homebrew](https://brew.sh/) |
-| Linux | amd64 / arm64, glibc ≥ 2.36 — e.g. Debian 12+ / Ubuntu 24.04+ | FFmpeg and ALSA (`libasound2` / `libasound2t64`); apt, dnf or pacman |
+| Linux | amd64 / arm64, glibc ≥ 2.36 — e.g. Debian 12+ / Ubuntu 24.04+ | FFmpeg, ALSA (`libasound2` / `libasound2t64`) and `xsel` (to copy links); apt, dnf or pacman |
 
 <details>
 <summary>Install locations, updates and options</summary>
@@ -58,7 +58,7 @@ Rerun the same install command to update. Your settings and music library are pr
 
 | Variable | Purpose |
 | --- | --- |
-| `YAMUSIQ_VERSION=v1.3.0` | Install a specific release instead of the latest |
+| `YAMUSIQ_VERSION=v1.3.1` | Install a specific release instead of the latest |
 | `YAMUSIQ_BIN_DIR` | Directory for the `yamusiq` command |
 | `YAMUSIQ_APP_DIR` | Parent directory for the macOS `.app` or Linux installations |
 | `YAMUSIQ_INSTALL_DEPS=1` / `0` | Allow / refuse missing dependency installation without a prompt |
@@ -66,7 +66,7 @@ Rerun the same install command to update. Your settings and music library are pr
 With `curl … | sh`, set variables on the `sh` command, for example:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | YAMUSIQ_VERSION=v1.3.0 sh
+curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | YAMUSIQ_VERSION=v1.3.1 sh
 ```
 
 The installer does not install Homebrew itself; visit [brew.sh](https://brew.sh/)
@@ -97,6 +97,7 @@ Command-line options:
 | `--remove-all-downloaded` | Delete everything saved, after a confirmation; add `--yes` for scripts |
 
 Playback requires `ffmpeg` in `PATH`; Linux also requires ALSA (see installation above).
+Copying track links (`u`) on Linux needs `xsel` (or `xclip`/`wl-copy`).
 
 ### Signing in
 
@@ -116,7 +117,7 @@ Controls:
 | `f` | search (type, `Enter` run, `Esc` cancel) |
 | `p` / `w` / `l` / `d` | playlists / My Wave / likes / saved (local library) |
 | `W` | start radio from the selected track (outside the list: the playing track) |
-| `u` | copy the track’s public Yandex Music link to the macOS clipboard |
+| `u` | copy the track’s public Yandex Music link to the clipboard (macOS and Linux) |
 | `O` (Shift+o) | open a modal: paste a shared track link or ID, `Enter` to open and play, `Esc` to cancel |
 | `s` / `S` | artist of the selected track (playing track only if no track row is selected): popular tracks / all tracks |
 | `o` | stream quality: best (FLAC lossless) → high (AAC 256) → normal (AAC 192) → data saver (HE-AAC 64); applies immediately and is remembered |
@@ -177,6 +178,11 @@ Long titles wrap. The app version appears only in the bottom-right footer.
 - Launching the `.app` expands the window to the screen’s usable area without entering fullscreen.
 - App icon in system media panels, with no separate Dock icon.
 
+### Linux system media controls (MPRIS)
+
+- Play / Pause, previous and next track, and seeking via system media keys and desktop panels (MPRIS; also works with `playerctl`).
+- Track title, artist, album, artwork and progress in Now Playing.
+
 ## Build from source
 
 Requires Rust supporting edition 2024 and FFmpeg on your `PATH`:
@@ -187,10 +193,10 @@ cd yamusiq
 cargo run --release --locked
 ```
 
-Once 1.3.0 is published on crates.io, Cargo installation is available:
+Once 1.3.1 is published on crates.io, Cargo installation is available:
 
 ```sh
-cargo install yamusiq --version 1.3.0 --locked
+cargo install yamusiq --version 1.3.1 --locked
 ```
 
 Plain `cargo run` / `cargo install` support commands and seeking but not
@@ -253,8 +259,8 @@ Tests: `cargo test --locked`; lint: `cargo clippy --locked --all-targets -- -D w
 - `src/timing.rs` — optional latency diagnostics containing stage names and durations only;
 - `src/home.rs` — Home personal mixes: Deja Vu, Playlist of the Day, Stash;
 - `src/radio.rs` — radio batches, feedback events and per-track batch metadata;
-- `src/media.rs`, `src/media/macos.rs` — macOS system media commands and Now Playing metadata;
-- `src/links.rs` — public track links, ID parsing and macOS clipboard integration;
+- `src/media.rs`, `src/media/macos.rs`, `src/media/linux.rs` — macOS system media commands, Linux MPRIS and Now Playing metadata;
+- `src/links.rs` — public track links, ID parsing and cross-platform clipboard integration;
 - `src/likes.rs` — favourites page metadata and stable ordered ID snapshots;
 - `src/i18n.rs` — Russian (default) and English UI text, Russian plurals, ЙЦУКЕН→QWERTY hotkey mapping;
 - `src/ui/` — rendering: `mod.rs` (layout and panels), `visualizer.rs` (visualiser and lyrics overlay), `parts.rs` (header, bands, meters, card), `home.rs` (Home cards);
