@@ -45,7 +45,8 @@ use audio::AudioPlayer;
 use config::Config;
 use i18n::Lang;
 use player::{Player, SimPlayer};
-use mode::{Mode, OfflineService};
+use mode::{Mode, LocalService, OfflineService};
+use net::Worker;
 use yandex::YandexService;
 
 /// xterm "push/pop window title": keeps the user's own title to restore on exit.
@@ -384,6 +385,11 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
     app.local_setting = config.library.clone();
     app.local_root = local::resolve(config.library.as_deref());
     app.conn = mode;
+    // Replace the service with LocalService for local-only mode.
+    if matches!(mode, Mode::Local) {
+        app.service = Box::new(LocalService::new());
+        app.net = Worker::spawn(app.service.clone_boxed());
+    }
     if let Some(session) = session {
         app.restore(session);
     }

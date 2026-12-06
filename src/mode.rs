@@ -94,6 +94,37 @@ impl MusicService for OfflineService {
     fn clone_boxed(&self) -> Box<dyn MusicService> { Box::new(Self::named(self.name.clone())) }
 }
 
+/// A [`MusicService`] for local-only mode: no account, no network, only the
+/// local music folder. All catalogue calls fail with a clear message.
+pub struct LocalService {
+    name: String,
+}
+
+impl LocalService {
+    pub fn new() -> Self {
+        Self { name: "LOCAL".to_string() }
+    }
+}
+
+impl MusicService for LocalService {
+    fn name(&self) -> &str { &self.name }
+
+    fn search(&self, _query: &str) -> Result<Vec<Track>> { bail!("local mode — no network search") }
+    fn playlists(&self) -> Result<Vec<Playlist>> { bail!("local mode — no playlists") }
+    fn playlist_tracks(&self, _playlist_id: &str) -> Result<Vec<Track>> { bail!("local mode — no playlists") }
+    fn my_wave(&self) -> Result<Vec<Track>> { bail!("local mode — no wave") }
+    fn likes(&self) -> Result<Vec<Track>> { bail!("local mode — no likes") }
+    fn cached(&self) -> Result<Vec<Track>> { bail!("local mode — no cache") }
+    fn artist_tracks(&self, _track: &Track, _all: bool) -> Result<Vec<Track>> { bail!("local mode — no artist tracks") }
+    fn set_liked(&mut self, _track_id: &str, _liked: bool) -> Result<()> { bail!("local mode — no likes") }
+    fn lyrics(&self, _track_id: &str) -> Result<Option<Lyrics>> { bail!("local mode — no lyrics") }
+    fn stream(&self, _track_id: &str, _quality: Quality) -> Result<Option<Stream>> { bail!("local mode — no streams") }
+    fn track(&self, _id: &str) -> Result<Option<Track>> { bail!("local mode — no track lookup") }
+    fn home_playlists(&self) -> Result<Vec<crate::home::Recommendation>> { bail!("local mode — no home") }
+
+    fn clone_boxed(&self) -> Box<dyn MusicService> { Box::new(Self::new()) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
