@@ -73,6 +73,20 @@ fn restore_terminal() {
     let _ = stdout().flush();
 }
 
+/// Re-enters the alternate screen after a temporary exit (an interactive
+/// sign-in), restoring raw mode, the background and the window title.
+fn resume_tui() -> Result<()> {
+    enable_raw_mode()?;
+    execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
+    if let Some(sequence) = background_sequence(app::PALETTE.bg) {
+        BACKGROUND_CHANGED.store(true, Ordering::Release);
+        write!(stdout(), "{sequence}")?;
+    }
+    write!(stdout(), "{PUSH_TITLE}")?;
+    stdout().flush()?;
+    Ok(())
+}
+
 /// A failed connection attempt, split by whether a fresh sign-in can help.
 enum ConnectError {
     /// The saved key was rejected: ask for a new one.
@@ -339,7 +353,22 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
                     }
                     None => app.mode_note(app.lang.t().mode_no_token),
                 },
-                ModeRequest::Login => app.mode_note(app.lang.t().mode_login_hint),
+                ModeRequest::Login => {
+                    // Interactive sign-in needs the real terminal: leave the TUI,
+                    // run the login flow, then re-enter and redraw.
+                    restore_terminal();
+                    let result = login::login(lang, None);
+                    resume_tui()?;
+                    terminal.clear()?;
+                    match result {
+                        Ok(service) => {
+                            app.apply_mode(Mode::Online, Box::new(service));
+                            manual = true;
+                            online_ok = true;
+                        }
+                        Err(e) => app.mode_note(format!("{e:#}")),
+                    }
+                }
             }
         }
         if let Some(rx) = probe.as_ref() {
