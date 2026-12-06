@@ -212,6 +212,9 @@ Local builds and release CI use the same pipeline: `dist.sh` → `pack.sh` →
 `bundle.sh`. Each archive contains `yamusiq.app` and a console launcher named
 `yamusiq`. Run `./yamusiq` from an extracted archive, keeping the adjacent `.app`.
 
+Every archive follows one naming scheme, `yamusiq-<version>-<os>-<arch>.tar.gz`:
+for example `yamusiq-1.3.1-macos-arm64.tar.gz` and `yamusiq-1.3.1-linux-amd64.tar.gz`.
+
 ```sh
 # Native bundle and archive smoke test in a temporary directory; no account/audio:
 sh scripts/dist.sh --smoke-test

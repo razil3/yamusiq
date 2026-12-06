@@ -13,7 +13,7 @@ case "$os" in
     Darwin)
         if [ "$arch" = x86_64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then arch=arm64; fi
         case "$arch" in arm64|x86_64) ;; *) fail "unsupported architecture: $arch" ;; esac
-        suffix="$arch"
+        suffix="macos-$arch"
         ;;
     Linux)
         case "$arch" in x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) fail "unsupported architecture: $arch" ;; esac

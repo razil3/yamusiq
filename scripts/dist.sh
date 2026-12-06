@@ -3,6 +3,10 @@
 # Default: build arm64, x86_64 and universal bundles, archives and SHA256SUMS.
 # --smoke-test builds/packages only the host target, using temporary output
 # unless --output is supplied. Nothing here publishes a release.
+#
+# Archive naming rule (shared with dist-linux.sh and install.sh):
+#   yamusiq-<version>-<os>-<arch>.tar.gz, e.g.
+#   yamusiq-1.3.1-macos-arm64.tar.gz / yamusiq-1.3.1-linux-amd64.tar.gz.
 set -eu
 . "$(dirname "$0")/macos-common.sh"
 smoke=false
@@ -37,27 +41,27 @@ for target in $targets; do
         x86_64-apple-darwin) arch=x86_64 ;;
         *) fail "unsupported target: $target" ;;
     esac
-    [ ! -e "$out/yamusiq-$version-$arch.tar.gz" ] && [ ! -L "$out/yamusiq-$version-$arch.tar.gz" ] || fail "archive already exists for $arch"
+    [ ! -e "$out/yamusiq-$version-macos-$arch.tar.gz" ] && [ ! -L "$out/yamusiq-$version-macos-$arch.tar.gz" ] || fail "archive already exists for $arch"
     arches="$arches $arch"
 done
 if ! "$smoke"; then
-    [ ! -e "$out/yamusiq-$version-universal.tar.gz" ] && [ ! -L "$out/yamusiq-$version-universal.tar.gz" ] || fail 'universal archive already exists'
+    [ ! -e "$out/yamusiq-$version-macos-universal.tar.gz" ] && [ ! -L "$out/yamusiq-$version-macos-universal.tar.gz" ] || fail 'universal archive already exists'
 fi
 for target in $targets; do
     case "$target" in aarch64-apple-darwin) arch=arm64 ;; x86_64-apple-darwin) arch=x86_64 ;; esac
     cargo build --release --locked --target "$target"
-    sh "$root/scripts/pack.sh" "$target_dir/$target/release/yamusiq" "$arch" "$out/yamusiq-$version-$arch.tar.gz"
+    sh "$root/scripts/pack.sh" "$target_dir/$target/release/yamusiq" "$arch" "$out/yamusiq-$version-macos-$arch.tar.gz"
 done
 if ! "$smoke"; then
     /usr/bin/lipo -create -output "$work/yamusiq-universal" \
         "$target_dir/aarch64-apple-darwin/release/yamusiq" \
         "$target_dir/x86_64-apple-darwin/release/yamusiq"
-    sh "$root/scripts/pack.sh" "$work/yamusiq-universal" universal "$out/yamusiq-$version-universal.tar.gz"
+    sh "$root/scripts/pack.sh" "$work/yamusiq-universal" universal "$out/yamusiq-$version-macos-universal.tar.gz"
     arches="$arches universal"
 fi
 # Relative names make `shasum -a 256 -c SHA256SUMS` work after downloading.
 for arch in $arches; do
-    (cd "$out" && shasum -a 256 "yamusiq-$version-$arch.tar.gz") >> "$out/SHA256SUMS"
+    (cd "$out" && shasum -a 256 "yamusiq-$version-macos-$arch.tar.gz") >> "$out/SHA256SUMS"
 done
 (cd "$out" && shasum -a 256 -c SHA256SUMS)
 echo "verified distribution: $out"

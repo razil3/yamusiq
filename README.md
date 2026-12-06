@@ -272,6 +272,9 @@ sh scripts/bundle.sh target/release/yamusiq dist/yamusiq.app
 `yamusiq.app` и консольный launcher `yamusiq`; из распакованного архива запускайте
 `./yamusiq`, сохраняя `.app` рядом.
 
+Имена всех архивов следуют одному шаблону `yamusiq-<версия>-<os>-<арх>.tar.gz`:
+например `yamusiq-1.3.1-macos-arm64.tar.gz` и `yamusiq-1.3.1-linux-amd64.tar.gz`.
+
 ```sh
 # Проверить native .app и архив во временном каталоге, без входа и музыки:
 sh scripts/dist.sh --smoke-test

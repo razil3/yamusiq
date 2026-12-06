@@ -17,7 +17,7 @@ for arch in amd64 arm64; do
 done
 # Legacy macOS archives exercise architecture/Rosetta selection without codesign.
 for arch in arm64 x86_64; do
-    tar -czf "$work/releases/yamusiq-1.3.0-$arch.tar.gz" -C "$work/stage/libexec" yamusiq
+    tar -czf "$work/releases/yamusiq-1.3.0-macos-$arch.tar.gz" -C "$work/stage/libexec" yamusiq
 done
 (cd "$work/releases" && shasum -a 256 ./*.tar.gz | sed 's@  ./@  @' > SHA256SUMS)
 cat > "$work/mock/curl" <<'EOF'
@@ -134,10 +134,10 @@ unset NO_FFMPEG NO_ALSA
 # Use a fresh command path for legacy macOS single-binary archives.
 export TEST_OS=Darwin TEST_ARCH=x86_64 YAMUSIQ_BIN_DIR="$work/mac-intel"
 run
-grep -q 'yamusiq-1.3.0-x86_64.tar.gz' "$STATE/downloads"
+grep -q 'yamusiq-1.3.0-macos-x86_64.tar.gz' "$STATE/downloads"
 export ROSETTA=1 YAMUSIQ_BIN_DIR="$work/mac-rosetta" NO_FFMPEG=1
 rm "$STATE/ffmpeg"
 run
-grep -q 'yamusiq-1.3.0-arm64.tar.gz' "$STATE/downloads"
+grep -q 'yamusiq-1.3.0-macos-arm64.tar.gz' "$STATE/downloads"
 grep -q 'brew install ffmpeg' "$STATE/packages"
 echo 'Unified installer tests passed'

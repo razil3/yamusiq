@@ -1,6 +1,8 @@
 #!/bin/sh
 # Run inside Linux with Rust, libasound2-dev, pkg-config and ffmpeg installed.
 # Usage: sh scripts/dist-linux.sh <amd64|arm64> <new-output-directory>
+# Archive naming rule (shared with dist.sh and install.sh):
+#   yamusiq-<version>-<os>-<arch>.tar.gz.
 set -eu
 arch=${1:?expected amd64 or arm64}
 out=${2:?expected output directory}
