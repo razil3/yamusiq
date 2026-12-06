@@ -387,8 +387,10 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
     if let Some(session) = session {
         app.restore(session);
     }
-    if mode.is_offline() {
+    if mode.is_offline() && !matches!(mode, Mode::Local) {
         app.start_offline();
+    } else if matches!(mode, Mode::Local) {
+        app.start_local();
     } else {
         app.load_home();
     }

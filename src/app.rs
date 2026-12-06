@@ -1091,6 +1091,18 @@ impl App {
         self.status = Status::Offline;
     }
 
+    /// Entry point for a local-only start: scan the local folder if one exists.
+    pub fn start_local(&mut self) {
+        if let Some(ref root) = self.local_root {
+            if root.is_dir() {
+                self.open_section(Section::Local);
+                return;
+            }
+        }
+        // No folder found — open the path dialog.
+        self.open_path_dialog();
+    }
+
     /// Opens the `m` mode dialog. `initial` marks the pre-launch ask.
     pub fn open_mode_dialog(&mut self, initial: bool) {
         self.mode_dialog = Some(ModeDialog { selected: 0, initial, probing: false, note: None });
