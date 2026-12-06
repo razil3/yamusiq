@@ -548,14 +548,26 @@ fn draw_help(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     frame.render_widget(Clear, popup);
     let inner = framed_panel(frame, popup, t.lbl_help, t.hint_help, true, p);
     let key_w = t.help.iter().map(|(k, _)| text_width(k)).max().unwrap_or(0);
+    // Reserve space for the key column + padding + a small right margin.
+    let desc_max = usize::from(inner.width).saturating_sub(key_w + 6);
     let mut lines = vec![Line::from("")];
     lines.extend(t.help.iter().map(|(k, d)| {
         if k.is_empty() {
-            return Line::from(Span::styled(format!(" {d}"), Style::default().fg(p.muted).add_modifier(Modifier::ITALIC)));
+            let desc = if desc_max > 0 {
+                d.chars().take(desc_max).collect::<String>()
+            } else {
+                String::new()
+            };
+            return Line::from(Span::styled(format!(" {desc}"), Style::default().fg(p.muted).add_modifier(Modifier::ITALIC)));
         }
+        let desc = if desc_max > 0 {
+            d.chars().take(desc_max).collect::<String>()
+        } else {
+            String::new()
+        };
         Line::from(vec![
             Span::styled(format!(" {k:<key_w$}  "), Style::default().fg(p.accent).add_modifier(Modifier::BOLD)),
-            Span::styled(d.to_string(), Style::default().fg(p.text)),
+            Span::styled(desc, Style::default().fg(p.text)),
         ])
     }));
     frame.render_widget(Paragraph::new(lines), inner);
