@@ -1367,6 +1367,33 @@ impl App {
                 } else {
                     tracks
                 };
+                // For search, merge local tracks into the results.
+                let tracks = if matches!(done.job, Job::Search { .. }) {
+                    let needle = self.query.as_ref().map_or("", |q| q.trim());
+                    if needle.is_empty() {
+                        tracks
+                    } else {
+                        let mut all = tracks;
+                        let needle_norm = crate::service::normalize(needle);
+                        let local_tracks: Vec<Track> = self.local.iter().cloned()
+                            .filter(|t| {
+                                crate::service::normalize(&t.title).contains(&needle_norm)
+                                    || crate::service::normalize(&t.artist).contains(&needle_norm)
+                            })
+                            .collect();
+                        // Deduplicate by track id.
+                        let mut ids = std::collections::HashSet::new();
+                        all.retain(|t| ids.insert(t.id.clone()));
+                        for lt in local_tracks {
+                            if ids.insert(lt.id.clone()) {
+                                all.push(lt);
+                            }
+                        }
+                        all
+                    }
+                } else {
+                    tracks
+                };
                 self.status = Status::Loaded(kind.clone(), tracks.len());
                 self.set_entries(kind, tracks.into_iter().map(Entry::Track).collect());
             }
