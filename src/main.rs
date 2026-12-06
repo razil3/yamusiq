@@ -177,13 +177,12 @@ fn open_library() -> library::Library {
     library::Library::open(root)
 }
 
-/// Opens the playback cache; a zero budget turns caching off entirely.
-fn open_cache(config: &Config) -> library::Library {
+/// The cache location and shared budget, or `None` when caching is off.
+fn cache_dir(config: &Config) -> Option<library::CacheDir> {
     let capacity = config.cache_size.unwrap_or(cli::DEFAULT_CACHE_BYTES);
-    match library::Library::cache_root().filter(|_| capacity > 0) {
-        Some(root) => library::Library::open_cache(root, capacity),
-        None => library::Library::disabled(),
-    }
+    library::Library::cache_root()
+        .filter(|_| capacity > 0)
+        .map(|root| library::CacheDir { root, capacity })
 }
 
 fn main() {
@@ -303,7 +302,10 @@ fn real_main() -> Result<()> {
     // Downloads run without a controlling terminal (so the title shows
     // yamusiq, not ffmpeg); the app stops them itself on exit.
     library.set_detached(true);
-    let mut cache = open_cache(&config);
+    let cache_dir = cache_dir(&config);
+    let mut cache = cache_dir
+        .clone()
+        .map_or_else(library::Library::disabled, |dir| library::Library::open_cache(dir.root, dir.capacity));
     cache.set_detached(true);
 
     let default_hook = std::panic::take_hook();
@@ -325,7 +327,7 @@ fn real_main() -> Result<()> {
             stdout().flush()?;
         }
         let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
-        run(&mut terminal, Startup { service, player, library, cache, problem, mode, session, ask })
+        run(&mut terminal, Startup { service, player, library, cache, cache_dir, problem, mode, session, ask })
     })();
     restore_terminal();
     result
@@ -337,6 +339,7 @@ struct Startup {
     player: Box<dyn Player>,
     library: library::Library,
     cache: library::Library,
+    cache_dir: Option<library::CacheDir>,
     problem: Option<String>,
     mode: Mode,
     session: Option<session::Session>,
@@ -344,7 +347,7 @@ struct Startup {
 }
 
 fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) -> Result<()> {
-    let Startup { service, player, library, cache, problem, mode, session, ask } = startup;
+    let Startup { service, player, library, cache, cache_dir, problem, mode, session, ask } = startup;
     let config = Config::load();
     let lang = config.resolve();
     let offline_backend = session
@@ -378,7 +381,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
     let mut probe: Option<std::sync::mpsc::Receiver<anyhow::Result<YandexService>>> = None;
     // A windowless AppKit pump services MediaPlayer callbacks. Do not claim
     // system playback when the audio device failed and SimPlayer is in use.
-    let mut media = audio_available.then(media::Controls::new);
+    let mut media = audio_available.then(|| media::Controls::new(cache_dir));
     let mut titled = None;
     while !app.should_quit {
         if let Some(request) = app.take_mode_request() {

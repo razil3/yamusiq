@@ -606,8 +606,9 @@ impl App {
             track: track.map(|t| crate::media::Metadata {
                 id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(),
                 album: t.album.clone(), duration: t.duration(),
-                // Offline never fetches artwork: only already-loaded covers show.
-                cover_uri: if self.conn.is_offline() { None } else { t.cover_uri.clone() },
+                // Kept offline too: the artwork loader serves it from the disk
+                // cache and never touches the network while offline.
+                cover_uri: t.cover_uri.clone(),
             }),
             state: self.media_state(),
             position: self.pending_resume.map(|(_, at)| at).unwrap_or_else(|| self.player.position()),
@@ -616,6 +617,7 @@ impl App {
             can_seek: track.is_some_and(|t| !t.duration().is_zero())
                 && self.player.state() != PlayerState::Stopped
                 && !self.net.loading_stream() && !self.likes_waiting && !self.radio_waiting,
+            offline: self.conn.is_offline(),
         }
     }
 
@@ -4066,7 +4068,9 @@ mod tests {
         a.queue_pos = Some(0);
         a.load_lyrics();
         assert!(a.lyrics.is_none());
-        assert!(a.media_snapshot().track.unwrap().cover_uri.is_none(), "offline must not fetch artwork");
+        let snapshot = a.media_snapshot();
+        assert!(snapshot.offline, "offline tells the artwork loader not to fetch");
+        assert!(snapshot.track.unwrap().cover_uri.is_some(), "the URI stays so the disk cache can serve it");
         assert!(!a.net.is_busy());
     }
 

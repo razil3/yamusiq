@@ -60,6 +60,14 @@ impl Finished {
     }
 }
 
+/// Where the on-disk cache lives and how large it may grow. Audio and covers
+/// share one budget, so the whole directory stays within `--cache-size`.
+#[derive(Clone, Debug)]
+pub struct CacheDir {
+    pub root: PathBuf,
+    pub capacity: u64,
+}
+
 pub struct Library {
     root: Option<PathBuf>,
     index: HashMap<String, Saved>,
@@ -200,8 +208,17 @@ impl Library {
         (self.index.len(), bytes)
     }
 
-    /// Total bytes on disk (0 when disabled).
-    pub fn total_bytes(&self) -> u64 { self.stats().1 }
+    /// Total bytes under the cache root, audio and covers alike (0 when disabled).
+    pub fn total_bytes(&self) -> u64 {
+        let Some(root) = &self.root else { return 0 };
+        walk(root)
+            .into_iter()
+            .filter(|p| !p.to_string_lossy().ends_with(".part"))
+            .filter(|p| p.file_name().is_none_or(|name| name != "library.json"))
+            .filter_map(|p| p.metadata().ok())
+            .map(|m| m.len())
+            .sum()
+    }
 
     /// Builds a browsable copy of the library under `dest` (same
     /// `<Artist>/<Artist> — <Title>.<ext>` layout). Uses hard links when
@@ -366,42 +383,25 @@ impl Library {
         self.save_index()
     }
 
-    /// Drops least-recently-used files until the total fits the byte budget.
-    /// The playing track and any running download are never evicted.
+    /// Drops least-recently-used files until the cache directory fits the byte
+    /// budget. Covers share this budget, and the playing track is never evicted.
     fn enforce_capacity(&mut self) {
         let Some(capacity) = self.capacity else { return };
         let Some(root) = self.root.clone() else { return };
-        let size_of = |file: &str| root.join(file).metadata().map_or(0, |m| m.len());
-        let mut total: u64 = self.index.values().map(|s| size_of(&s.file)).sum();
-        if total <= capacity { return; }
-        let used = |file: &str| {
-            root.join(file)
-                .metadata()
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_secs())
-        };
-        let mut candidates: Vec<(u64, String)> = self
-            .index
-            .iter()
-            .filter(|(id, _)| self.pinned.as_deref() != Some(id.as_str()) && !self.jobs.contains_key(*id))
-            .map(|(id, saved)| (used(&saved.file), id.clone()))
+        let keep: Vec<PathBuf> = self
+            .pinned
+            .as_deref()
+            .and_then(|id| self.index.get(id))
+            .map(|saved| root.join(&saved.file))
+            .into_iter()
             .collect();
-        candidates.sort();
-        let mut removed = false;
-        for (_, id) in candidates {
-            if total <= capacity { break; }
-            let Some(saved) = self.index.remove(&id) else { continue };
-            let path = root.join(&saved.file);
-            total = total.saturating_sub(size_of(&saved.file));
-            let _ = std::fs::remove_file(&path);
-            if let Some(dir) = path.parent().filter(|d| *d != root.as_path()) {
-                let _ = std::fs::remove_dir(dir);
+        if enforce_dir_capacity(&root, capacity, &keep) {
+            let before = self.index.len();
+            self.index.retain(|_, saved| root.join(&saved.file).is_file());
+            if self.index.len() != before {
+                let _ = self.save_index();
             }
-            removed = true;
         }
-        if removed { let _ = self.save_index(); }
     }
 
     fn save_index(&self) -> Result<()> {
@@ -436,6 +436,43 @@ pub fn human_size(bytes: u64) -> String {
     } else {
         format!("{bytes} B")
     }
+}
+
+/// Trims every regular file under `root` (audio and covers alike) to `capacity`
+/// bytes, oldest first. `keep` paths are never deleted; the index and partial
+/// downloads are bookkeeping and are neither counted nor removed. Returns
+/// whether anything was deleted.
+pub fn enforce_dir_capacity(root: &Path, capacity: u64, keep: &[PathBuf]) -> bool {
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = walk(root)
+        .into_iter()
+        .filter(|p| !p.to_string_lossy().ends_with(".part"))
+        .filter(|p| p.file_name().is_none_or(|name| name != "library.json"))
+        .filter_map(|p| {
+            let meta = p.metadata().ok()?;
+            let used = meta.modified().ok()?;
+            Some((used, meta.len(), p))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|(_, len, _)| *len).sum();
+    if total <= capacity {
+        return false;
+    }
+    files.sort();
+    let mut removed = false;
+    for (_, len, path) in files {
+        if total <= capacity {
+            break;
+        }
+        if keep.contains(&path) || std::fs::remove_file(&path).is_err() {
+            continue;
+        }
+        total = total.saturating_sub(len);
+        removed = true;
+        if let Some(dir) = path.parent().filter(|d| *d != root) {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+    removed
 }
 
 fn extension(codec: &str) -> &'static str {
@@ -695,5 +732,39 @@ mod tests {
         assert_eq!(human_size(1_600), "2 KB");
         assert_eq!(human_size(2_600_000), "3 MB");
         assert_eq!(human_size(1_500_000_000), "1.5 GB");
+    }
+
+    #[test]
+    fn one_budget_trims_audio_and_covers_together() {
+        let dir = temp_dir("cache-shared");
+        let root = dir.join("cache");
+        std::fs::create_dir_all(root.join("Artist")).unwrap();
+        std::fs::create_dir_all(root.join("covers")).unwrap();
+        std::fs::write(root.join("Artist/a.flac"), vec![0u8; 600]).unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+        std::fs::write(root.join("covers/x.img"), vec![0u8; 500]).unwrap();
+        assert!(enforce_dir_capacity(&root, 800, &[]));
+        assert!(!root.join("Artist/a.flac").exists(), "the older file is trimmed");
+        assert!(root.join("covers/x.img").exists(), "the newer cover stays");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn enforce_dir_capacity_keeps_pinned_files_and_bookkeeping() {
+        let dir = temp_dir("cache-keep");
+        let root = dir.join("cache");
+        std::fs::create_dir_all(root.join("Artist")).unwrap();
+        std::fs::write(root.join("Artist/old.flac"), vec![0u8; 700]).unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+        std::fs::write(root.join("Artist/new.flac"), vec![0u8; 700]).unwrap();
+        std::fs::write(root.join("library.json"), b"{}").unwrap();
+        std::fs::write(root.join("Artist/junk.flac.part"), vec![0u8; 900]).unwrap();
+        let keep = vec![root.join("Artist/old.flac")];
+        assert!(enforce_dir_capacity(&root, 700, &keep));
+        assert!(root.join("Artist/old.flac").exists(), "the kept file survives");
+        assert!(!root.join("Artist/new.flac").exists(), "the other file is trimmed");
+        assert!(root.join("library.json").exists(), "the index is bookkeeping");
+        assert!(root.join("Artist/junk.flac.part").exists(), "partial downloads are ignored");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

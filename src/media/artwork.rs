@@ -3,9 +3,12 @@
 use std::{
     collections::VecDeque,
     io::Read,
+    path::PathBuf,
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
+
+use crate::library::{enforce_dir_capacity, CacheDir};
 
 pub(super) type Bytes = Arc<[u8]>;
 const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -147,6 +150,7 @@ impl Cache {
 struct State {
     generation: u64,
     wanted: Option<String>,
+    offline: bool,
     pending: bool,
     ready: Option<Option<Bytes>>,
     stopped: bool,
@@ -160,17 +164,78 @@ struct Shared {
 pub(super) struct Loader {
     shared: Arc<Shared>,
     current: Option<String>,
+    offline: bool,
 }
+
+/// On-disk cover store under `<cache_root>/covers`, keyed by a hash of the URL.
+/// Covers share the audio cache's budget: the audio sweeper trims the whole
+/// directory, and this store keeps covers alone within the same limit.
+struct Disk {
+    root: PathBuf,
+    capacity: u64,
+}
+
+impl Disk {
+    fn file(&self, uri: &str) -> PathBuf {
+        self.root.join(format!("{}.img", key(uri)))
+    }
+
+    fn load(&self, uri: &str) -> Option<Bytes> {
+        let path = self.file(uri);
+        let bytes = std::fs::read(&path).ok()?;
+        // Touch so the shared LRU keeps recently used covers.
+        if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&path) {
+            let _ = file.set_modified(std::time::SystemTime::now());
+        }
+        bounded_image(bytes)
+    }
+
+    fn store(&self, uri: &str, bytes: &[u8]) {
+        if std::fs::create_dir_all(&self.root).is_err() {
+            return;
+        }
+        let path = self.file(uri);
+        let tmp = path.with_extension("img.part");
+        if std::fs::write(&tmp, bytes).is_err() {
+            return;
+        }
+        if std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        enforce_dir_capacity(&self.root, self.capacity, &[]);
+    }
+}
+
+/// Stable filename for a cover URL (FNV-1a 64-bit), so the cache survives
+/// restarts and Rust-version changes.
+fn key(uri: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in uri.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
 impl Loader {
-    pub fn new() -> Self {
+    pub fn new(cache: Option<CacheDir>) -> Self {
         let agent = ureq::AgentBuilder::new()
             .redirects(0)
             .timeout_connect(Duration::from_secs(3))
             .timeout(Duration::from_secs(6))
             .build();
-        Self::with_fetch(move |url| download(&agent, url))
+        let disk = cache.map(|cache| Disk { root: cache.root.join("covers"), capacity: cache.capacity });
+        Self::build(move |url| download(&agent, url), disk)
     }
+    #[cfg(test)]
     pub(super) fn with_fetch(fetch: impl Fn(&str) -> Option<Bytes> + Send + 'static) -> Self {
+        Self::build(fetch, None)
+    }
+    #[cfg(test)]
+    pub(super) fn with_disk(cache: CacheDir, fetch: impl Fn(&str) -> Option<Bytes> + Send + 'static) -> Self {
+        Self::build(fetch, Some(Disk { root: cache.root.join("covers"), capacity: cache.capacity }))
+    }
+    fn build(fetch: impl Fn(&str) -> Option<Bytes> + Send + 'static, disk: Option<Disk>) -> Self {
         let shared = Arc::new(Shared::default());
         let worker = shared.clone();
         // Failure to start optional artwork must not stop audio or the TUI.
@@ -179,7 +244,7 @@ impl Loader {
             .spawn(move || {
                 let mut cache = Cache::default();
                 loop {
-                    let (generation, wanted) = {
+                    let (generation, wanted, offline) = {
                         let mut state = worker.state.lock().unwrap();
                         while !state.pending && !state.stopped {
                             state = worker.wake.wait(state).unwrap();
@@ -188,11 +253,18 @@ impl Loader {
                             return;
                         }
                         state.pending = false;
-                        (state.generation, state.wanted.clone())
+                        (state.generation, state.wanted.clone(), state.offline)
                     };
                     let bytes = wanted.as_deref().and_then(|key| {
                         cache.get(key).unwrap_or_else(|| {
-                            let bytes = fetch(key);
+                            // Disk first, then (unless offline) the network.
+                            let mut bytes = disk.as_ref().and_then(|disk| disk.load(key));
+                            if bytes.is_none() && !offline {
+                                bytes = fetch(key);
+                                if let (Some(disk), Some(raw)) = (disk.as_ref(), bytes.as_ref()) {
+                                    disk.store(key, &raw[..]);
+                                }
+                            }
                             cache.insert(key.to_owned(), bytes.clone());
                             bytes
                         })
@@ -209,22 +281,27 @@ impl Loader {
         Self {
             shared,
             current: None,
+            offline: false,
         }
     }
     /// True on a source change, so the caller removes the preceding cover now.
-    pub fn request(&mut self, uri: Option<&str>) -> bool {
+    pub fn request(&mut self, uri: Option<&str>, offline: bool) -> bool {
         let wanted = uri.and_then(image_url);
-        if wanted == self.current {
+        let changed = wanted != self.current;
+        if !changed && offline == self.offline {
             return false;
         }
         self.current = wanted.clone();
+        self.offline = offline;
         let mut state = self.shared.state.lock().unwrap();
         state.generation = state.generation.wrapping_add(1);
         state.wanted = wanted;
+        state.offline = offline;
         state.ready = None;
         state.pending = true;
         self.shared.wake.notify_one();
-        true
+        // A mode flip alone re-resolves the same URL without clearing the card.
+        changed
     }
     pub fn poll(&self) -> Option<Option<Bytes>> {
         self.shared.state.lock().unwrap().ready.take()
@@ -366,8 +443,9 @@ mod tests {
             let mut loader = super::super::PreviewLoader {
                 preview: None,
                 loader: Some(Loader::with_fetch(move |_| download(&agent, &url))),
+                cache: None,
             };
-            loader.request(Some("avatars.yandex.net/get-music-content/fixture/%%"));
+            loader.request(Some("avatars.yandex.net/get-music-content/fixture/%%"), false);
             let deadline = Instant::now() + Duration::from_secs(3);
             while loader.preview.is_none() {
                 loader.poll();
@@ -397,6 +475,53 @@ mod tests {
     }
 
     #[test]
+    fn covers_are_stored_and_served_offline() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = std::env::temp_dir().join(format!("yamusiq-covers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = CacheDir { root: dir.clone(), capacity: 1_000_000 };
+        let image = crate::cover::tests::encoded_fixture(image::ImageFormat::Png);
+        let uri = "avatars.yandex.net/get-music-content/disk/%%";
+
+        // Online: fetched once, then kept on disk.
+        let fetched = Arc::new(AtomicUsize::new(0));
+        let counter = fetched.clone();
+        let bytes = image.clone();
+        let mut loader = Loader::with_disk(cache.clone(), move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Some(bytes.clone().into())
+        });
+        loader.request(Some(uri), false);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while loader.poll().is_none() {
+            assert!(Instant::now() < deadline, "online cover never loaded");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(fetched.load(Ordering::SeqCst), 1);
+        assert!(dir.join("covers").read_dir().unwrap().next().is_some(), "the cover was stored on disk");
+
+        // Offline, a fresh loader reads the file and never calls the network.
+        let counter = fetched.clone();
+        let mut offline = Loader::with_disk(cache, move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            None
+        });
+        offline.request(Some(uri), true);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(bytes) = offline.poll() {
+                assert!(bytes.is_some(), "the cached cover is served offline");
+                break;
+            }
+            assert!(Instant::now() < deadline, "offline cover never loaded from disk");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(fetched.load(Ordering::SeqCst), 1, "offline must not fetch");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn obsolete_downloads_never_replace_the_latest_cover() {
         let (called, calls) = mpsc::channel();
         let (release, gate) = mpsc::channel();
@@ -408,17 +533,17 @@ mod tests {
         let a = "avatars.yandex.net/get-music-content/a";
         let b = "avatars.yandex.net/get-music-content/b";
         let c = "avatars.yandex.net/get-music-content/c";
-        assert!(loader.request(Some(a)));
+        assert!(loader.request(Some(a), false));
         assert!(
             calls
                 .recv_timeout(Duration::from_secs(3))
                 .unwrap()
                 .ends_with("/a")
         );
-        assert!(!loader.request(Some(a)));
+        assert!(!loader.request(Some(a), false));
         assert!(loader.poll().is_none()); // request never waits for HTTP
-        loader.request(Some(b));
-        loader.request(Some(c));
+        loader.request(Some(b), false);
+        loader.request(Some(c), false);
         release.send(()).unwrap();
         assert!(
             calls
@@ -427,7 +552,7 @@ mod tests {
                 .ends_with("/c")
         );
         assert!(loader.poll().is_none()); // completed A was discarded
-        loader.request(None);
+        loader.request(None, false);
         release.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
@@ -438,7 +563,7 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
-        loader.request(Some(c)); // the stale download is still useful in cache
+        loader.request(Some(c), false); // the stale download is still useful in cache
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             if let Some(bytes) = loader.poll() {

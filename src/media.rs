@@ -51,6 +51,8 @@ pub struct Snapshot {
     pub can_play: bool,
     pub can_navigate: bool,
     pub can_seek: bool,
+    /// Offline: artwork is served from the on-disk cache, never the network.
+    pub offline: bool,
 }
 
 impl Command {
@@ -151,14 +153,14 @@ pub struct Controls {
 }
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 impl Controls {
-    pub fn new() -> Self {
-        Self { cover: PreviewLoader::default() }
+    pub fn new(cache: Option<crate::library::CacheDir>) -> Self {
+        Self { cover: PreviewLoader::new(cache) }
     }
     pub fn poll(&self) -> Vec<Command> {
         Vec::new()
     }
     pub fn update(&mut self, snapshot: &Snapshot) {
-        self.cover.request(snapshot.track.as_ref().and_then(|t| t.cover_uri.as_deref()));
+        self.cover.request(snapshot.track.as_ref().and_then(|t| t.cover_uri.as_deref()), snapshot.offline);
         self.cover.poll();
     }
     pub fn preview(&self) -> Option<std::sync::Arc<crate::cover::Preview>> {
@@ -172,12 +174,21 @@ impl Controls {
 pub struct PreviewLoader {
     pub preview: Option<std::sync::Arc<crate::cover::Preview>>,
     loader: Option<artwork::Loader>,
+    cache: Option<crate::library::CacheDir>,
 }
 impl PreviewLoader {
-    pub fn request(&mut self, uri: Option<&str>) {
+    /// macOS media controls keep their own raw-byte loader, so this constructor
+    /// is only reached on Linux and the fallback backend.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub fn new(cache: Option<crate::library::CacheDir>) -> Self {
+        Self { preview: None, loader: None, cache }
+    }
+
+    pub fn request(&mut self, uri: Option<&str>, offline: bool) {
         if uri.is_none() && self.loader.is_none() { return; }
-        let loader = self.loader.get_or_insert_with(artwork::Loader::new);
-        if loader.request(uri) { self.preview = None; }
+        let cache = self.cache.clone();
+        let loader = self.loader.get_or_insert_with(|| artwork::Loader::new(cache));
+        if loader.request(uri, offline) { self.preview = None; }
     }
 
     pub fn poll(&mut self) {
@@ -200,6 +211,7 @@ mod tests {
         PreviewLoader {
             preview: None,
             loader: Some(artwork::Loader::with_fetch(move |_| Some(bytes.clone().into()))),
+            cache: None,
         }
     }
 
@@ -216,17 +228,17 @@ mod tests {
     fn image_worker_decodes_png_jpeg_and_clears_changed_or_removed_covers() {
         for format in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
             let mut loader = fixture_loader(crate::cover::tests::encoded_fixture(format));
-            loader.request(Some("avatars.yandex.net/get-music-content/first/%%"));
+            loader.request(Some("avatars.yandex.net/get-music-content/first/%%"), false);
             wait_for_preview(&mut loader);
             let first = loader.preview.clone().unwrap();
-            loader.request(Some("avatars.yandex.net/get-music-content/first/%%"));
+            loader.request(Some("avatars.yandex.net/get-music-content/first/%%"), false);
             assert!(std::sync::Arc::ptr_eq(&first, loader.preview.as_ref().unwrap()));
-            loader.request(Some("avatars.yandex.net/get-music-content/second/%%"));
+            loader.request(Some("avatars.yandex.net/get-music-content/second/%%"), false);
             assert!(loader.preview.is_none(), "old image disappears immediately");
             wait_for_preview(&mut loader);
-            loader.request(None);
+            loader.request(None, false);
             assert!(loader.preview.is_none());
-            loader.request(Some("https://evil.test/cover.png"));
+            loader.request(Some("https://evil.test/cover.png"), false);
             loader.poll();
             assert!(loader.preview.is_none());
         }
@@ -266,6 +278,7 @@ mod tests {
             can_play: true,
             can_navigate: true,
             can_seek: true,
+            offline: false,
         }
     }
 

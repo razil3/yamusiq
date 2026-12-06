@@ -143,10 +143,10 @@ pub struct Controls {
 }
 
 impl Controls {
-    pub fn new() -> Self {
+    pub fn new(cache: Option<crate::library::CacheDir>) -> Self {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let connection = connect(&shared).ok();
-        Self { cover: PreviewLoader::default(), shared, connection }
+        Self { cover: PreviewLoader::new(cache), shared, connection }
     }
 
     pub fn poll(&self) -> Vec<Command> {
@@ -157,7 +157,7 @@ impl Controls {
     }
 
     pub fn update(&mut self, snapshot: &Snapshot) {
-        self.cover.request(snapshot.track.as_ref().and_then(|track| track.cover_uri.as_deref()));
+        self.cover.request(snapshot.track.as_ref().and_then(|track| track.cover_uri.as_deref()), snapshot.offline);
         self.cover.poll();
         self.publish(snapshot);
     }
@@ -185,7 +185,7 @@ impl Controls {
 }
 
 impl Default for Controls {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self { Self::new(None) }
 }
 
 #[cfg(test)]
@@ -266,6 +266,7 @@ mod tests {
             can_play: true,
             can_navigate: true,
             can_seek: true,
+            offline: false,
         }
     }
 

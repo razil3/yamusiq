@@ -55,7 +55,8 @@ impl Home {
         self.failed = false;
         for (index, kind) in Kind::ALL.into_iter().enumerate() {
             let uri = self.playlists.iter().find(|p| p.kind == kind).and_then(|p| p.cover_uri.as_deref());
-            self.covers[index].request(uri);
+            // Home is only reachable online, so its covers may always be fetched.
+            self.covers[index].request(uri, false);
         }
     }
 

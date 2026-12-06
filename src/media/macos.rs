@@ -162,7 +162,7 @@ pub struct Controls {
 }
 
 impl Controls {
-    pub fn new() -> Self {
+    pub fn new(cache: Option<crate::library::CacheDir>) -> Self {
         let mtm =
             MainThreadMarker::new().expect("media controls must start on the TUI main thread");
         autoreleasepool(|_| {
@@ -198,7 +198,7 @@ impl Controls {
                 available,
                 receiver,
                 publication: Publication::default(),
-                artwork_loader: artwork::Loader::new(),
+                artwork_loader: artwork::Loader::new(cache),
                 artwork: None,
                 preview: None,
             }
@@ -237,7 +237,7 @@ impl Controls {
     pub fn update(&mut self, snapshot: &Snapshot) {
         let changed = self
             .artwork_loader
-            .request(snapshot.track.as_ref().and_then(|t| t.cover_uri.as_deref()));
+            .request(snapshot.track.as_ref().and_then(|t| t.cover_uri.as_deref()), snapshot.offline);
         if changed {
             self.artwork = None;
             self.preview = None;
