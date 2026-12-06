@@ -288,7 +288,7 @@ fn run(
         app.restore(session);
     }
     if mode.is_offline() {
-        app.status = app::Status::Offline;
+        app.start_offline();
     } else {
         app.load_home();
     }

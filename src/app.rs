@@ -172,6 +172,8 @@ pub enum Status {
     AudioDown(String),
     /// Offline: the saved library still plays, but the catalogue is unreachable.
     Offline,
+    /// A network-backed action was attempted while offline.
+    UnavailableOffline,
 }
 
 impl Status {
@@ -219,6 +221,7 @@ impl Status {
             Self::SyncFailed(e) => fill(t.st_sync_failed, &[e]),
             Self::AudioDown(e) => fill(t.st_audio_down, &[e]),
             Self::Offline => t.st_offline.into(),
+            Self::UnavailableOffline => t.st_unavailable_offline.into(),
         }
     }
 }
@@ -562,7 +565,9 @@ impl App {
         crate::media::Snapshot {
             track: track.map(|t| crate::media::Metadata {
                 id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(),
-                album: t.album.clone(), duration: t.duration(), cover_uri: t.cover_uri.clone(),
+                album: t.album.clone(), duration: t.duration(),
+                // Offline never fetches artwork: only already-loaded covers show.
+                cover_uri: if self.conn.is_offline() { None } else { t.cover_uri.clone() },
             }),
             state: self.media_state(),
             position: self.pending_resume.map(|(_, at)| at).unwrap_or_else(|| self.player.position()),
@@ -662,7 +667,9 @@ impl App {
             KeyCode::Char('p') => self.open_section(Section::Playlists),
             KeyCode::Char('w') => self.open_section(Section::Wave),
             KeyCode::Char('W') => {
-                if let Some(track) = self.action_track().cloned() {
+                if self.conn.is_offline() {
+                    self.status = Status::UnavailableOffline;
+                } else if let Some(track) = self.action_track().cloned() {
                     self.await_job(Job::TrackWave { title: format!("{} — {}", track.artist, track.title), track_id: track.id });
                 } else { self.status = Status::NeedTrack; }
             }
@@ -741,7 +748,11 @@ impl App {
             }
             KeyCode::Enter => {
                 let query = self.query.take().unwrap_or_default();
-                self.await_job(Job::Search { query });
+                if self.conn.is_offline() {
+                    self.search_library(&query);
+                } else {
+                    self.await_job(Job::Search { query });
+                }
             }
             KeyCode::Backspace => {
                 query.pop();
@@ -776,20 +787,35 @@ impl App {
     fn move_selection(&mut self, delta: isize) {
         if self.home_focused() { return; }
 
-        let (cursor, len) = match self.focus {
-            Focus::Nav => (&mut self.section, Section::ALL.len()),
-            Focus::List => (&mut self.selected, self.entries.len()),
-        };
-        if len == 0 {
+        if self.focus == Focus::Nav {
+            self.move_section(delta);
             return;
         }
-        *cursor = cursor.saturating_add_signed(delta).min(len - 1);
-        if self.focus == Focus::List && self.list == ListKind::Likes
+        if self.entries.is_empty() {
+            return;
+        }
+        self.selected = self.selected.saturating_add_signed(delta).min(self.entries.len() - 1);
+        if self.list == ListKind::Likes
             && self.selected.saturating_add(likes::PREFETCH + 1) >= self.entries.len()
             && let Some(cursor) = self.likes_list.clone()
         { self.request_likes_page(cursor); }
-        if self.focus == Focus::List && self.selected >= self.entries.len().saturating_sub(2) {
+        if self.selected >= self.entries.len().saturating_sub(2) {
             self.request_radio_list_more();
+        }
+    }
+
+    /// Moves the section cursor to the next available section in `delta`'s
+    /// direction, skipping ones that need the network while offline.
+    fn move_section(&mut self, delta: isize) {
+        let len = Section::ALL.len() as isize;
+        let step = if delta >= 0 { 1 } else { -1 };
+        let mut i = self.section as isize + step;
+        while (0..len).contains(&i) {
+            if self.section_available(Section::ALL[i as usize]) {
+                self.section = i as usize;
+                return;
+            }
+            i += step;
         }
     }
 
@@ -869,7 +895,28 @@ impl App {
         self.section = Section::ALL.iter().position(|s| *s == Section::Playlists).unwrap();
     }
 
+    /// Sections that need the catalogue are unavailable offline; the saved
+    /// library is local and always available.
+    pub fn section_available(&self, section: Section) -> bool {
+        match self.conn {
+            Mode::Online => true,
+            Mode::Offline | Mode::Local => matches!(section, Section::Cached),
+        }
+    }
+
+    /// Entry point for an offline start: show the saved library and the banner.
+    pub fn start_offline(&mut self) {
+        if self.list != ListKind::Cached {
+            self.open_section(Section::Cached);
+        }
+        self.status = Status::Offline;
+    }
+
     fn open_section(&mut self, section: Section) {
+        if !self.section_available(section) {
+            self.status = Status::UnavailableOffline;
+            return;
+        }
         if let Some(i) = Section::ALL.iter().position(|s| *s == section) {
             self.section = i;
         }
@@ -1112,7 +1159,7 @@ impl App {
         if self.player.state() == PlayerState::Playing { self.begin_radio_track(); }
         self.wave_history.clear();
         self.load_lyrics();
-        if self.current_track().is_some_and(|t| t.cover_uri.is_none()) {
+        if !self.conn.is_offline() && self.current_track().is_some_and(|t| t.cover_uri.is_none()) {
             self.net.post(Job::TrackCover { id: track.id.clone() });
         }
         true
@@ -1599,6 +1646,10 @@ impl App {
     /// `s` / `S` act on the selected track, never an unrelated playing one.
     /// Playback is only the fallback when the current list has no track row.
     fn artist_search(&mut self, all: bool) {
+        if self.conn.is_offline() {
+            self.status = Status::UnavailableOffline;
+            return;
+        }
         let source = self.selected_track().or_else(|| self.current_track());
         let Some(track) = source.cloned() else {
             self.status = Status::ArtistNeedTrack;
@@ -1615,12 +1666,33 @@ impl App {
     }
 
     fn load_lyrics(&mut self) {
+        if self.conn.is_offline() {
+            return;
+        }
         let Some(track) = self.current_track() else { return };
         if self.lyrics.as_ref().is_some_and(|l| l.track_id == track.id) {
             return;
         }
         let track_id = track.id.clone();
         self.net.post(Job::Lyrics { track_id });
+    }
+
+    /// Offline search over the saved library (title or artist, «ё» folded).
+    fn search_library(&mut self, query: &str) {
+        let needle = crate::service::normalize(query.trim());
+        let tracks: Vec<Track> = self
+            .library
+            .tracks()
+            .into_iter()
+            .filter(|t| {
+                needle.is_empty()
+                    || crate::service::normalize(&t.title).contains(&needle)
+                    || crate::service::normalize(&t.artist).contains(&needle)
+            })
+            .collect();
+        let kind = ListKind::Search(query.to_string());
+        self.status = Status::Loaded(kind.clone(), tracks.len());
+        self.set_entries(kind, tracks.into_iter().map(Entry::Track).collect());
     }
 
     /// Line the lyric view follows (before manual offset): the sung line, or
@@ -3776,5 +3848,77 @@ mod tests {
         assert_eq!(a.list, ListKind::Cached);
         assert!(matches!(a.status, Status::Loaded(ListKind::Cached, 0)));
         assert!(!a.net.is_busy(), "the saved library is local and must not queue a call");
+    }
+
+    #[test]
+    fn offline_sections_are_limited_to_the_saved_library() {
+        let mut a = app();
+        a.conn = Mode::Offline;
+        assert!(a.section_available(Section::Cached));
+        for section in [Section::Home, Section::Wave, Section::Likes, Section::Playlists] {
+            assert!(!a.section_available(section), "{section:?} needs the network");
+        }
+        a.conn = Mode::Online;
+        for section in Section::ALL {
+            assert!(a.section_available(section));
+        }
+    }
+
+    #[test]
+    fn opening_a_network_section_offline_keeps_the_current_screen() {
+        let mut a = app();
+        a.conn = Mode::Offline;
+        a.section = Section::ALL.iter().position(|s| *s == Section::Cached).unwrap();
+        a.open_section(Section::Likes);
+        assert_eq!(a.status, Status::UnavailableOffline);
+        assert_eq!(Section::ALL[a.section], Section::Cached);
+        assert!(!a.net.is_busy());
+    }
+
+    #[test]
+    fn offline_nav_skips_unavailable_sections() {
+        let mut a = app();
+        a.conn = Mode::Offline;
+        a.focus = Focus::Nav;
+        a.section = 0; // Home, unavailable offline
+        a.move_selection(1);
+        assert_eq!(Section::ALL[a.section], Section::Cached);
+        a.move_selection(1);
+        assert_eq!(Section::ALL[a.section], Section::Cached, "nothing below to move to");
+    }
+
+    #[test]
+    fn offline_lyrics_and_covers_are_not_requested() {
+        let mut a = app();
+        a.conn = Mode::Offline;
+        a.queue = vec![Track {
+            id: "1".into(), album_id: None, title: "t".into(), artist: "a".into(), album: "al".into(),
+            duration_secs: 1, liked: false, cached: false, artist_id: None,
+            cover_uri: Some("avatars.yandex.net/get-music-content/1/%%".into()),
+        }];
+        a.queue_pos = Some(0);
+        a.load_lyrics();
+        assert!(a.lyrics.is_none());
+        assert!(a.media_snapshot().track.unwrap().cover_uri.is_none(), "offline must not fetch artwork");
+        assert!(!a.net.is_busy());
+    }
+
+    #[test]
+    fn offline_search_reads_the_saved_library() {
+        let mut a = app();
+        a.conn = Mode::Offline;
+        a.query = Some("anything".into());
+        a.on_query_key(KeyCode::Enter);
+        assert!(matches!(a.status, Status::Loaded(ListKind::Search(_), 0)));
+        assert!(!a.net.is_busy(), "offline search must not reach the server");
+    }
+
+    #[test]
+    fn offline_start_opens_the_saved_library() {
+        let mut a = app();
+        a.conn = Mode::Offline;
+        a.start_offline();
+        assert_eq!(a.list, ListKind::Cached);
+        assert_eq!(a.status, Status::Offline);
     }
 }

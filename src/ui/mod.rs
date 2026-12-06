@@ -333,9 +333,10 @@ fn draw_library(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let items: Vec<ListItem> = Section::ALL
         .iter()
         .map(|s| {
+            let label = if app.section_available(*s) { p.text } else { p.muted };
             ListItem::new(Line::from(vec![
                 Span::styled(format!("{} ", s.icon()), Style::default().fg(p.muted)),
-                Span::styled(s.label(app.lang), Style::default().fg(p.text)),
+                Span::styled(s.label(app.lang), Style::default().fg(label)),
             ]))
         })
         .collect();
