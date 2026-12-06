@@ -68,25 +68,6 @@ fn text_width(s: &str) -> usize {
     Span::raw(s).width()
 }
 
-/// Truncate `s` to at most `max_width` display columns, using the same width
-/// calculation as `text_width` (via `unicode-width` through ratatui).
-fn truncate_by_width(s: &str, max_width: usize) -> String {
-    if max_width == 0 {
-        return String::new();
-    }
-    let mut width = 0;
-    let mut result = String::new();
-    for ch in s.chars() {
-        let ch_width = Span::raw(ch.to_string()).width();
-        if width + ch_width > max_width {
-            break;
-        }
-        result.push(ch);
-        width += ch_width;
-    }
-    result
-}
-
 fn set(buf: &mut Buffer, area: Rect, x: u16, y: u16, sym: &str, style: Style) {
     if x < area.width && y < area.height {
         buf[(area.x + x, area.y + y)].set_symbol(sym).set_style(style);
@@ -561,8 +542,9 @@ fn draw_mode_dialog(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
 
 fn draw_help(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let t = app.lang.t();
+    let help_len = t.help.len();
     let w = area.width.min(64);
-    let h = area.height.min(t.help.len() as u16 + 4);
+    let h = area.height.min(help_len as u16 + 4);
     let popup = Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h };
     frame.render_widget(Clear, popup);
     let inner = framed_panel(frame, popup, t.lbl_help, t.hint_help, true, p);
@@ -570,26 +552,63 @@ fn draw_help(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     // The key column is " {k:<key_w$}  " = 1 + key_w + 2 = key_w + 3 chars.
     let desc_max = usize::from(inner.width).saturating_sub(key_w + 3);
     let mut lines = vec![Line::from("")];
-    lines.extend(t.help.iter().map(|(k, d)| {
+    for (k, d) in t.help {
         if k.is_empty() {
-            let desc = if desc_max > 0 {
-                truncate_by_width(d, desc_max)
-            } else {
-                String::new()
-            };
-            return Line::from(Span::styled(format!(" {desc}"), Style::default().fg(p.muted).add_modifier(Modifier::ITALIC)));
+            let wrapped = wrap_text(d, desc_max);
+            for line in &wrapped {
+                lines.push(Line::from(Span::styled(
+                    format!(" {line}"),
+                    Style::default().fg(p.muted).add_modifier(Modifier::ITALIC),
+                )));
+            }
+            continue;
         }
-        let desc = if desc_max > 0 {
-            truncate_by_width(d, desc_max)
-        } else {
-            String::new()
-        };
-        Line::from(vec![
-            Span::styled(format!(" {k:<key_w$}  "), Style::default().fg(p.accent).add_modifier(Modifier::BOLD)),
-            Span::styled(desc, Style::default().fg(p.text)),
-        ])
-    }));
+        let key_str = format!("{k:<key_w$}  ");
+        let wrapped = wrap_text(d, desc_max);
+        for (i, line) in wrapped.iter().enumerate() {
+            if i == 0 {
+                lines.push(Line::from(vec![
+                    Span::styled(key_str.clone(), Style::default().fg(p.accent).add_modifier(Modifier::BOLD)),
+                    Span::styled(line.clone(), Style::default().fg(p.text)),
+                ]));
+            } else {
+                lines.push(Line::from(Span::styled(
+                    format!("{:key_w$}{}", " ", line),
+                    Style::default().fg(p.text),
+                )));
+            }
+        }
+    }
     frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// Wrap `text` into lines of at most `max_width` display columns.
+fn wrap_text(text: &str, max_width: usize) -> Vec<String> {
+    if max_width == 0 {
+        return vec![String::new()];
+    }
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    let mut current_width = 0;
+    for word in text.split(' ') {
+        let word_width = text_width(word);
+        if current.is_empty() {
+            current.push_str(word);
+            current_width = word_width;
+        } else if current_width + 1 + word_width <= max_width {
+            current.push(' ');
+            current.push_str(word);
+            current_width += 1 + word_width;
+        } else {
+            lines.push(current);
+            current = word.to_string();
+            current_width = word_width;
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines
 }
 
 #[cfg(test)]
