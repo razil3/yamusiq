@@ -1368,8 +1368,8 @@ impl App {
                     tracks
                 };
                 // For search, merge local tracks into the results.
-                let tracks = if matches!(done.job, Job::Search { .. }) {
-                    let needle = self.query.as_ref().map_or("", |q| q.trim());
+                let tracks = if let Job::Search { query } = &done.job {
+                    let needle = query.trim();
                     if needle.is_empty() {
                         tracks
                     } else {
