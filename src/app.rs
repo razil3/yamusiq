@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -58,10 +59,11 @@ pub enum Section {
     Likes,
     Cached,
     Cache,
+    Local,
 }
 
 impl Section {
-    pub const ALL: [Section; 6] = [Self::Home, Self::Wave, Self::Playlists, Self::Likes, Self::Cached, Self::Cache];
+    pub const ALL: [Section; 7] = [Self::Home, Self::Wave, Self::Playlists, Self::Likes, Self::Cached, Self::Cache, Self::Local];
 
     pub fn icon(self) -> &'static str {
         match self {
@@ -71,6 +73,7 @@ impl Section {
             Self::Likes => "♥",
             Self::Cached => "⇣",
             Self::Cache => "↺",
+            Self::Local => "♪",
         }
     }
 
@@ -104,6 +107,7 @@ pub enum ListKind {
     Likes,
     Cached,
     Cache,
+    Local,
     Playlists,
     Search(String),
     TrackWave(String),
@@ -123,6 +127,7 @@ impl ListKind {
             Self::Likes => t.list_likes.into(),
             Self::Cached => t.list_cached.into(),
             Self::Cache => t.list_cache.into(),
+            Self::Local => t.list_local.into(),
             Self::Playlists => t.list_playlists.into(),
             Self::Search(q) => fill(t.list_search, &[q]),
             Self::Playlist(n) => fill(t.list_playlist, &[n]),
@@ -183,6 +188,10 @@ pub enum Status {
     Offline,
     /// A network-backed action was attempted while offline.
     UnavailableOffline,
+    /// Local mode found no music folder to browse.
+    NoLocalLibrary,
+    /// The local folder is browsed read-only; tracks cannot be saved or liked.
+    LocalReadOnly,
 }
 
 impl Status {
@@ -231,6 +240,8 @@ impl Status {
             Self::AudioDown(e) => fill(t.st_audio_down, &[e]),
             Self::Offline => t.st_offline.into(),
             Self::UnavailableOffline => t.st_unavailable_offline.into(),
+            Self::NoLocalLibrary => t.st_no_local_library.into(),
+            Self::LocalReadOnly => t.st_local_read_only.into(),
         }
     }
 }
@@ -285,6 +296,7 @@ fn job_kind(job: &Job) -> ListKind {
         Job::TrackWave { title, .. } => ListKind::TrackWave(title.clone()),
         Job::Likes | Job::LikesMore { .. } => ListKind::Likes,
         Job::Cached => ListKind::Cached,
+        Job::LocalScan { .. } => ListKind::Local,
         Job::Playlists => ListKind::Playlists,
         Job::HomePlaylists => ListKind::Overview,
         Job::PlaylistTracks { title, personal, .. } => personal.map_or_else(|| ListKind::Playlist(title.clone()), ListKind::HomePlaylist),
@@ -425,6 +437,10 @@ pub struct App {
     pub library: Library,
     /// Playback cache of tracks heard online, kept for offline listening.
     pub cache: Library,
+    /// The local music folder (`~/Music`, `--library`), if one was found.
+    pub local_root: Option<PathBuf>,
+    /// The last scan of the local folder, for search and instant playback.
+    pub local: Vec<Track>,
     /// Track awaiting a second `D` to delete its file, and when asked.
     pending_remove: Option<(String, Instant)>,
     /// Where to seek and pause once a restored track's stream arrives.
@@ -519,6 +535,8 @@ impl App {
             playing_local: false,
             library: Library::disabled(),
             cache: Library::disabled(),
+            local_root: None,
+            local: Vec::new(),
             pending_remove: None,
             pending_resume: None,
             restore_should_play: false,
@@ -947,8 +965,8 @@ impl App {
     pub fn section_available(&self, section: Section) -> bool {
         match self.conn {
             Mode::Online => section != Section::Cache,
-            Mode::Offline => matches!(section, Section::Cached | Section::Cache),
-            Mode::Local => matches!(section, Section::Cached),
+            Mode::Offline => matches!(section, Section::Cached | Section::Cache | Section::Local),
+            Mode::Local => matches!(section, Section::Local),
         }
     }
 
@@ -1071,6 +1089,15 @@ impl App {
                 self.status = Status::Loaded(ListKind::Cache, tracks.len());
                 self.set_entries(ListKind::Cache, tracks.into_iter().map(Entry::Track).collect());
                 return;
+            }
+            // The local folder is scanned off-thread; opening never blocks.
+            Section::Local => {
+                let Some(root) = self.local_root.clone() else {
+                    self.net.cancel_list();
+                    self.status = Status::NoLocalLibrary;
+                    return;
+                };
+                Job::LocalScan { root }
             }
             Section::Cached => Job::Cached,
             Section::Playlists => Job::Playlists,
@@ -1208,6 +1235,10 @@ impl App {
                 }
             }
             Ok(Outcome::Tracks(tracks)) => {
+                // Keep the scan around: search and playback reuse it.
+                if matches!(done.job, Job::LocalScan { .. }) {
+                    self.local = tracks.clone();
+                }
                 // "Cached" mixes the local library with what the backend keeps.
                 let tracks = if matches!(done.job, Job::Cached) {
                     let mut all = self.library.tracks();
@@ -1394,15 +1425,15 @@ impl App {
         self.queue_pos = pos;
         match pos.and_then(|i| self.queue.get(i)).cloned() {
             Some(track) => {
-                // A saved copy plays from disk: instant and offline.
-                let saved = self.library.local_stream(&track.id);
+                // A local file or a saved copy plays from disk: instant and offline.
+                let local = self.local_file_stream(&track.id).or_else(|| self.library.local_stream(&track.id));
                 // The playback cache serves offline only; online always streams
                 // afresh so a quality change takes effect at once.
-                let cached = if saved.is_none() && self.conn.is_offline() { self.cache.local_stream(&track.id) } else { None };
+                let cached = if local.is_none() && self.conn.is_offline() { self.cache.local_stream(&track.id) } else { None };
                 if cached.is_some() {
                     self.cache.touch(&track.id);
                 }
-                let local = saved.or(cached);
+                let local = local.or(cached);
                 self.playing_local = local.is_some();
                 if let Some(source) = local {
                     // A saved copy plays at once: no request, no buffering note.
@@ -1432,6 +1463,10 @@ impl App {
 
     /// ⌥⇧D: start syncing all favourites into the library, or stop a running sync.
     pub fn toggle_sync(&mut self) {
+        if self.conn.is_offline() {
+            self.status = Status::UnavailableOffline;
+            return;
+        }
         if let Some(sync) = self.sync.as_mut() {
             sync.cancel();
             self.net.cancel_sync();
@@ -1466,6 +1501,22 @@ impl App {
         track.cached || self.library.is_saved(&track.id)
     }
 
+    /// Whether a track comes from the local music folder (its id is a path).
+    fn is_local_track(&self, track: &Track) -> bool {
+        self.local_root.as_ref().is_some_and(|root| Path::new(&track.id).starts_with(root))
+    }
+
+    /// The file to play for a local-library track, if it still exists on disk.
+    fn local_file_stream(&self, id: &str) -> Option<crate::model::Stream> {
+        let root = self.local_root.as_ref()?;
+        let path = Path::new(id);
+        (path.is_file() && path.starts_with(root)).then(|| crate::model::Stream {
+            url: id.to_string(),
+            codec: crate::local::codec(path).to_string(),
+            bitrate_kbps: 0,
+        })
+    }
+
     /// `D`: save the track (selected in the list, else playing) to the
     /// library; on a saved track, a second `D` within a few seconds deletes it.
     fn save_or_remove(&mut self) {
@@ -1478,6 +1529,10 @@ impl App {
             self.status = Status::NothingToLike;
             return;
         };
+        if self.is_local_track(&track) {
+            self.status = Status::LocalReadOnly;
+            return;
+        }
         if !self.library.enabled() {
             self.status = Status::LibraryDisabled;
             return;
@@ -1626,9 +1681,9 @@ impl App {
         self.restore_should_play = false;
         self.pause_when_ready = false;
         self.playing_local = false;
-        let saved = self.library.local_stream(&track.id);
-        let cached = if saved.is_none() && self.conn.is_offline() { self.cache.local_stream(&track.id) } else { None };
-        if let Some(source) = saved.or(cached) {
+        let local = self.local_file_stream(&track.id).or_else(|| self.library.local_stream(&track.id));
+        let cached = if local.is_none() && self.conn.is_offline() { self.cache.local_stream(&track.id) } else { None };
+        if let Some(source) = local.or(cached) {
             self.playing_local = true;
             self.finish_stream(track, i, Ok(Outcome::Stream(Some(source))));
         } else {
@@ -1756,6 +1811,10 @@ impl App {
             self.status = Status::NothingToLike;
             return;
         };
+        if self.is_local_track(&track) {
+            self.status = Status::LocalReadOnly;
+            return;
+        }
         if self.net.liking(&track.id) { return; }
         if self.list == ListKind::Likes { self.net.cancel_likes_list(); }
         let liked = !track.liked;
@@ -1836,9 +1895,10 @@ impl App {
     /// Offline search over the saved library (title or artist, «ё» folded).
     fn search_library(&mut self, query: &str) {
         let needle = crate::service::normalize(query.trim());
-        let tracks: Vec<Track> = self
-            .library
-            .tracks()
+        // Search the saved library and the local music folder together.
+        let mut source = self.library.tracks();
+        source.extend(self.local.iter().cloned());
+        let tracks: Vec<Track> = source
             .into_iter()
             .filter(|t| {
                 needle.is_empty()
@@ -4022,6 +4082,7 @@ mod tests {
         a.conn = Mode::Offline;
         assert!(a.section_available(Section::Cached));
         assert!(a.section_available(Section::Cache));
+        assert!(a.section_available(Section::Local));
         for section in [Section::Home, Section::Wave, Section::Likes, Section::Playlists] {
             assert!(!a.section_available(section), "{section:?} needs the network");
         }
@@ -4053,7 +4114,9 @@ mod tests {
         a.move_selection(1);
         assert_eq!(Section::ALL[a.section], Section::Cache);
         a.move_selection(1);
-        assert_eq!(Section::ALL[a.section], Section::Cache, "nothing below to move to");
+        assert_eq!(Section::ALL[a.section], Section::Local);
+        a.move_selection(1);
+        assert_eq!(Section::ALL[a.section], Section::Local, "nothing below to move to");
     }
 
     #[test]
@@ -4182,5 +4245,91 @@ mod tests {
         assert!(matches!(a.status, Status::Playing { .. }), "no network needed: {:?}", a.status);
         assert!(!a.net.is_busy());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A temp folder with one audio file, for the local-library tests.
+    fn local_dir(tag: &str) -> (std::path::PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("yamusiq-app-local-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Кино")).unwrap();
+        let file = dir.join("Кино/Звезда.flac");
+        std::fs::write(&file, b"x").unwrap();
+        (dir, file.to_string_lossy().into_owned())
+    }
+
+    fn local_track(id: &str, title: &str, artist: &str) -> Track {
+        Track {
+            id: id.into(), album_id: None, title: title.into(), artist: artist.into(), album: String::new(),
+            duration_secs: 1, liked: false, cached: false, artist_id: None, cover_uri: None,
+        }
+    }
+
+    #[test]
+    fn local_section_scans_the_folder_without_the_network() {
+        let (dir, _) = local_dir("scan");
+        let mut a = app();
+        a.local_root = Some(dir.clone());
+        a.conn = Mode::Local;
+        a.open_section(Section::Local);
+        assert!(matches!(a.status, Status::Loading(ListKind::Local)));
+        settle(&mut a);
+        assert_eq!(a.list, ListKind::Local);
+        assert_eq!(a.entries.len(), 1);
+        assert!(matches!(a.status, Status::Loaded(ListKind::Local, 1)));
+        assert_eq!(a.local.len(), 1, "the scan is kept for search and playback");
+        assert_eq!(a.local[0].artist, "Кино");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_section_without_a_folder_reports_it() {
+        let mut a = app();
+        a.conn = Mode::Local;
+        a.local_root = None;
+        a.open_section(Section::Local);
+        assert_eq!(a.status, Status::NoLocalLibrary);
+        assert!(!a.net.is_busy());
+    }
+
+    #[test]
+    fn local_track_plays_from_disk_without_the_network() {
+        let (dir, path) = local_dir("play");
+        let mut a = app();
+        a.local_root = Some(dir.clone());
+        a.conn = Mode::Local;
+        a.queue = vec![local_track(&path, "Звезда", "Кино")];
+        a.play_at(Some(0));
+        assert!(a.playing_local, "the local file plays from disk");
+        assert!(matches!(a.status, Status::Playing { .. }), "no network needed: {:?}", a.status);
+        assert!(!a.net.is_busy());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_tracks_are_read_only() {
+        let (dir, path) = local_dir("readonly");
+        let mut a = app();
+        a.local_root = Some(dir.clone());
+        a.conn = Mode::Local;
+        a.list = ListKind::Local;
+        a.entries = vec![Entry::Track(local_track(&path, "Звезда", "Кино"))];
+        a.focus = Focus::List;
+        press(&mut a, KeyCode::Char('D'));
+        assert_eq!(a.status, Status::LocalReadOnly, "saving a local file must not reach the network");
+        press(&mut a, KeyCode::Char('L'));
+        assert_eq!(a.status, Status::LocalReadOnly);
+        assert!(!a.net.is_busy());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn offline_search_includes_the_local_folder() {
+        let mut a = app();
+        a.conn = Mode::Local;
+        a.local = vec![local_track("/music/Кино/Звезда.flac", "Звезда", "Кино")];
+        a.query = Some("звез".into());
+        a.on_query_key(KeyCode::Enter);
+        assert!(matches!(a.status, Status::Loaded(ListKind::Search(_), 1)));
+        assert!(!a.net.is_busy(), "local search never reaches the server");
     }
 }

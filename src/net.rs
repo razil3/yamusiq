@@ -46,6 +46,8 @@ pub enum Job {
     QualityStream { track: Track, quality: crate::model::Quality },
     /// A stream for the favourites sync (needs its own handle).
     SyncStream { track: Track, quality: crate::model::Quality },
+    /// Scan the local music folder for the `Локальная Библиотека` section.
+    LocalScan { root: std::path::PathBuf },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -293,6 +295,7 @@ fn run(service: &mut dyn MusicService, job: &Job, context: &RequestContext) -> a
         Job::HomePlaylists => Outcome::HomePlaylists(service.home_playlists()?),
         Job::PlaylistTracks { id, .. } => Outcome::Tracks(service.playlist_tracks(id)?),
         Job::Search { query } => Outcome::Tracks(service.search(query)?),
+        Job::LocalScan { root } => Outcome::Tracks(crate::local::scan(root)),
         Job::Stream { track, quality, .. } => Outcome::Stream(service.stream_with_context(&track.id, *quality, context)?),
         Job::Artist { track, all } => Outcome::Tracks(service.artist_tracks_with_context(track, *all, context)?),
         Job::Lyrics { track_id } => Outcome::Lyrics(service.lyrics(track_id)?),

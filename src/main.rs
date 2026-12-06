@@ -12,6 +12,7 @@ mod config;
 mod detach;
 mod i18n;
 mod library;
+mod local;
 mod login;
 mod model;
 mod media;
@@ -360,6 +361,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
     app.auto_download = config.auto_download.unwrap_or(false);
     app.library = library;
     app.cache = cache;
+    app.local_root = local::default_root();
     app.conn = mode;
     if let Some(session) = session {
         app.restore(session);
