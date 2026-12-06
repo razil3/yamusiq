@@ -6,7 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::style::Color;
 
 use crate::i18n::{fill, latin_key, Lang};
-use crate::library::{Finished, Library};
+use crate::library::{human_size, Finished, Library};
 use crate::sync::Sync;
 use crate::model::{Lyrics, Playlist, Quality, Track};
 use crate::player::{Player, PlayerState};
@@ -57,10 +57,11 @@ pub enum Section {
     Playlists,
     Likes,
     Cached,
+    Cache,
 }
 
 impl Section {
-    pub const ALL: [Section; 5] = [Self::Home, Self::Wave, Self::Playlists, Self::Likes, Self::Cached];
+    pub const ALL: [Section; 6] = [Self::Home, Self::Wave, Self::Playlists, Self::Likes, Self::Cached, Self::Cache];
 
     pub fn icon(self) -> &'static str {
         match self {
@@ -69,11 +70,17 @@ impl Section {
             Self::Playlists => "▤",
             Self::Likes => "♥",
             Self::Cached => "⇣",
+            Self::Cache => "↺",
         }
     }
 
     pub fn label(self, lang: Lang) -> &'static str {
         lang.t().sections[self as usize]
+    }
+
+    /// The playback cache is listed only while offline, never online or local.
+    pub fn hidden_in(self, mode: Mode) -> bool {
+        self == Self::Cache && mode != Mode::Offline
     }
 }
 
@@ -96,6 +103,7 @@ pub enum ListKind {
     Wave,
     Likes,
     Cached,
+    Cache,
     Playlists,
     Search(String),
     TrackWave(String),
@@ -114,6 +122,7 @@ impl ListKind {
             Self::TrackWave(id) => fill(t.list_track_wave, &[id]),
             Self::Likes => t.list_likes.into(),
             Self::Cached => t.list_cached.into(),
+            Self::Cache => t.list_cache.into(),
             Self::Playlists => t.list_playlists.into(),
             Self::Search(q) => fill(t.list_search, &[q]),
             Self::Playlist(n) => fill(t.list_playlist, &[n]),
@@ -321,6 +330,8 @@ pub const SPECTRUM_BANDS: usize = 48;
 pub const HISTORY_LEN: usize = 160;
 /// Manual lyric scrolling hands control back to playback after this long.
 const MANUAL_SCROLL_TIMEOUT: Duration = Duration::from_secs(6);
+/// How many tracks may be cached at once; extra plays are cached on a later run.
+const CACHE_CONCURRENCY: usize = 3;
 
 /// Lyrics for the current track plus their scroll state.
 pub struct LyricsView {
@@ -412,6 +423,8 @@ pub struct App {
     pub playing_local: bool,
     /// Saved tracks on disk.
     pub library: Library,
+    /// Playback cache of tracks heard online, kept for offline listening.
+    pub cache: Library,
     /// Track awaiting a second `D` to delete its file, and when asked.
     pending_remove: Option<(String, Instant)>,
     /// Where to seek and pause once a restored track's stream arrives.
@@ -505,6 +518,7 @@ impl App {
             lossless_missing: false,
             playing_local: false,
             library: Library::disabled(),
+            cache: Library::disabled(),
             pending_remove: None,
             pending_resume: None,
             restore_should_play: false,
@@ -927,12 +941,18 @@ impl App {
     }
 
     /// Sections that need the catalogue are unavailable offline; the saved
-    /// library is local and always available.
+    /// library and the playback cache are local and always available.
     pub fn section_available(&self, section: Section) -> bool {
         match self.conn {
-            Mode::Online => true,
-            Mode::Offline | Mode::Local => matches!(section, Section::Cached),
+            Mode::Online => section != Section::Cache,
+            Mode::Offline => matches!(section, Section::Cached | Section::Cache),
+            Mode::Local => matches!(section, Section::Cached),
         }
+    }
+
+    /// Sections the library nav lists in the current mode, in order.
+    pub fn visible_sections(&self) -> Vec<Section> {
+        Section::ALL.iter().copied().filter(|s| !s.hidden_in(self.conn)).collect()
     }
 
     /// Entry point for an offline start: show the saved library and the banner.
@@ -1040,6 +1060,14 @@ impl App {
                 let tracks = self.library.tracks();
                 self.status = Status::Loaded(ListKind::Cached, tracks.len());
                 self.set_entries(ListKind::Cached, tracks.into_iter().map(Entry::Track).collect());
+                return;
+            }
+            // The playback cache is local and only ever listed offline.
+            Section::Cache => {
+                self.net.cancel_list();
+                let tracks = self.cache.tracks();
+                self.status = Status::Loaded(ListKind::Cache, tracks.len());
+                self.set_entries(ListKind::Cache, tracks.into_iter().map(Entry::Track).collect());
                 return;
             }
             Section::Cached => Job::Cached,
@@ -1225,6 +1253,16 @@ impl App {
         {
             let _ = self.library.start(&track, src);
         }
+        // Every online stream is also kept in the playback cache for offline use.
+        if !self.playing_local
+            && !self.conn.is_offline()
+            && !self.library.is_saved(&track.id)
+            && !self.cache.is_saved(&track.id)
+            && self.cache.active() < CACHE_CONCURRENCY
+            && let Some(src) = &source
+        {
+            let _ = self.cache.start(&track, src);
+        }
         self.set_quality_from(source.as_ref());
         if self.playing_local
             && let Some(q) = self.quality.as_mut()
@@ -1355,7 +1393,14 @@ impl App {
         match pos.and_then(|i| self.queue.get(i)).cloned() {
             Some(track) => {
                 // A saved copy plays from disk: instant and offline.
-                let local = self.library.local_stream(&track.id);
+                let saved = self.library.local_stream(&track.id);
+                // The playback cache serves offline only; online always streams
+                // afresh so a quality change takes effect at once.
+                let cached = if saved.is_none() && self.conn.is_offline() { self.cache.local_stream(&track.id) } else { None };
+                if cached.is_some() {
+                    self.cache.touch(&track.id);
+                }
+                let local = saved.or(cached);
                 self.playing_local = local.is_some();
                 if let Some(source) = local {
                     // A saved copy plays at once: no request, no buffering note.
@@ -1523,6 +1568,12 @@ impl App {
         self.player.set_volume(self.volume);
         self.list = s.list;
         self.entries = s.entries;
+        // The cache list exists only offline: a session closed offline that
+        // reopens online falls back to Home rather than a stale cache listing.
+        if self.list == ListKind::Cache && !self.conn.is_offline() {
+            self.list = ListKind::Overview;
+            self.entries = Vec::new();
+        }
         self.playlist_parent = s.playlist_parent;
         self.playlist_parent_kind = s.playlist_parent_kind;
         // Older Home sessions stored a raw API title. Their cached Home card
@@ -1536,6 +1587,11 @@ impl App {
         }
         self.selected = s.selected.min(if self.list == ListKind::Overview { 2 } else { self.entries.len().saturating_sub(1) });
         self.section = s.section.min(Section::ALL.len() - 1);
+        // A section hidden in this mode (the cache online) falls back to the first.
+        if !self.section_available(Section::ALL[self.section]) {
+            let fallback = Section::ALL.iter().position(|s| self.section_available(*s)).unwrap_or(0);
+            self.section = fallback;
+        }
         self.focus = if self.entries.is_empty() && self.list != ListKind::Overview { Focus::Nav } else { s.focus };
         self.queue = s.queue;
         self.likes_list = s.likes_list.filter(|c| self.list == ListKind::Likes && c.valid() && c.next >= self.entries.len());
@@ -1568,7 +1624,9 @@ impl App {
         self.restore_should_play = false;
         self.pause_when_ready = false;
         self.playing_local = false;
-        if let Some(source) = self.library.local_stream(&track.id) {
+        let saved = self.library.local_stream(&track.id);
+        let cached = if saved.is_none() && self.conn.is_offline() { self.cache.local_stream(&track.id) } else { None };
+        if let Some(source) = saved.or(cached) {
             self.playing_local = true;
             self.finish_stream(track, i, Ok(Outcome::Stream(Some(source))));
         } else {
@@ -1829,6 +1887,12 @@ impl App {
         if self.list == ListKind::Likes && let Some(cursor) = &self.likes_list {
             return format!("{title} · {}", fill(self.lang.t().likes_loaded, &[&self.entries.len().to_string(), &cursor.refs.len().to_string()]));
         }
+        if self.list == ListKind::Cache {
+            let used = human_size(self.cache.total_bytes());
+            let cap = self.cache.capacity().map_or_else(|| "—".to_string(), human_size);
+            // `": "` keeps the tail (units) out of the panel's lower-casing.
+            return format!("{title}: {used} / {cap}");
+        }
         title
     }
 
@@ -2083,6 +2147,10 @@ impl App {
                 Finished::Failed { title, .. } => Status::SaveFailed(title),
             };
         }
+        // The cache fills in the background; the playing track is never evicted.
+        let playing = self.current_track().map(|t| t.id.clone());
+        self.cache.set_pinned(playing.as_deref());
+        let _ = self.cache.poll();
         if let Some(sync) = self.sync.as_mut() {
             let slots = sync.free_slots(&self.library);
             for track in sync.next_batch(&self.library, slots) {
@@ -3947,16 +4015,17 @@ mod tests {
     }
 
     #[test]
-    fn offline_sections_are_limited_to_the_saved_library() {
+    fn offline_sections_are_limited_to_the_local_media() {
         let mut a = app();
         a.conn = Mode::Offline;
         assert!(a.section_available(Section::Cached));
+        assert!(a.section_available(Section::Cache));
         for section in [Section::Home, Section::Wave, Section::Likes, Section::Playlists] {
             assert!(!a.section_available(section), "{section:?} needs the network");
         }
         a.conn = Mode::Online;
         for section in Section::ALL {
-            assert!(a.section_available(section));
+            assert_eq!(a.section_available(section), section != Section::Cache, "{section:?} is online except the cache");
         }
     }
 
@@ -3980,7 +4049,9 @@ mod tests {
         a.move_selection(1);
         assert_eq!(Section::ALL[a.section], Section::Cached);
         a.move_selection(1);
-        assert_eq!(Section::ALL[a.section], Section::Cached, "nothing below to move to");
+        assert_eq!(Section::ALL[a.section], Section::Cache);
+        a.move_selection(1);
+        assert_eq!(Section::ALL[a.section], Section::Cache, "nothing below to move to");
     }
 
     #[test]
@@ -4061,5 +4132,51 @@ mod tests {
         a.apply_mode(Mode::Online, Box::new(crate::testing::FakeService::default()));
         assert_eq!(a.conn, Mode::Online);
         assert_eq!(a.list, ListKind::Overview);
+    }
+
+    #[test]
+    fn cache_section_is_listed_only_offline() {
+        let mut a = app();
+        assert!(!a.visible_sections().contains(&Section::Cache), "the cache is hidden online");
+        a.conn = Mode::Offline;
+        assert!(a.visible_sections().contains(&Section::Cache));
+        a.open_section(Section::Cache);
+        assert_eq!(a.list, ListKind::Cache);
+        assert!(matches!(a.status, Status::Loaded(ListKind::Cache, 0)));
+        assert!(!a.net.is_busy(), "the cache is local and must not queue a call");
+    }
+
+    #[test]
+    fn cache_caption_shows_usage_and_budget() {
+        let mut a = app();
+        a.list = ListKind::Cache;
+        // A disabled cache has no budget; the caption stays readable.
+        assert_eq!(a.list_caption(), "КЭШ: 0 B / —");
+    }
+
+    #[test]
+    fn offline_plays_a_cached_track_from_disk() {
+        use crate::library::Saved;
+        let dir = std::env::temp_dir().join(format!("yamusiq-app-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Тест_ Артист")).unwrap();
+        std::fs::write(dir.join("Тест_ Артист/one.flac"), b"audio").unwrap();
+        let track = Track {
+            id: "7".into(), album_id: None, title: "one".into(), artist: "Тест: Артист".into(),
+            album: "al".into(), duration_secs: 1, liked: false, cached: false, artist_id: None, cover_uri: None,
+        };
+        let saved = Saved { track: track.clone(), file: "Тест_ Артист/one.flac".into(), quality: "q".into(), codec: "flac".into(), bitrate_kbps: 0 };
+        let index = std::collections::HashMap::from([("7".to_string(), saved)]);
+        std::fs::write(dir.join("library.json"), serde_json::to_string(&index).unwrap()).unwrap();
+
+        let mut a = app();
+        a.conn = Mode::Offline;
+        a.cache = Library::open(dir.clone());
+        a.queue = vec![track];
+        a.play_at(Some(0));
+        assert!(a.playing_local, "the cached file plays from disk");
+        assert!(matches!(a.status, Status::Playing { .. }), "no network needed: {:?}", a.status);
+        assert!(!a.net.is_busy());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

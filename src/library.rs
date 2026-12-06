@@ -68,18 +68,43 @@ pub struct Library {
     /// terminal title on yamusiq; the app kills downloads itself). Left off
     /// for command-line runs so Ctrl-C reaches ffmpeg too.
     detached: bool,
+    /// Total bytes to keep; `None` means unbounded (the saved library).
+    capacity: Option<u64>,
+    /// A track that must never be evicted (the one playing), if any.
+    pinned: Option<String>,
 }
 
 impl Library {
     /// A library that saves nothing (tests, or no home directory).
     pub fn disabled() -> Self {
-        Self { root: None, index: HashMap::new(), jobs: HashMap::new(), detached: false }
+        Self { root: None, index: HashMap::new(), jobs: HashMap::new(), detached: false, capacity: None, pinned: None }
     }
 
     pub fn default_root() -> Option<PathBuf> {
         std::env::var_os("YAMUSIQ_LIBRARY")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/yamusiq")))
+    }
+
+    /// Platform cache directory: `~/Library/Caches/yamusiq` on macOS,
+    /// `$XDG_CACHE_HOME/yamusiq` (or `~/.cache/yamusiq`) elsewhere.
+    /// `YAMUSIQ_CACHE` overrides it.
+    pub fn cache_root() -> Option<PathBuf> {
+        if let Some(dir) = std::env::var_os("YAMUSIQ_CACHE") {
+            return Some(PathBuf::from(dir));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Caches/yamusiq"))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let base = std::env::var_os("XDG_CACHE_HOME")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+            Some(base.join("yamusiq"))
+        }
     }
 
     /// Moves a library saved by earlier versions in `~/Music/yamusiq` to the
@@ -106,7 +131,34 @@ impl Library {
         for stray in walk(&root).into_iter().filter(|p| p.to_string_lossy().ends_with(".part")) {
             let _ = std::fs::remove_file(stray);
         }
-        Self { root: Some(root), index, jobs: HashMap::new(), detached: false }
+        Self { root: Some(root), index, jobs: HashMap::new(), detached: false, capacity: None, pinned: None }
+    }
+
+    /// Opens the playback cache at `root`, dropping least-recently-used files
+    /// once the total exceeds `capacity` bytes.
+    pub fn open_cache(root: PathBuf, capacity: u64) -> Self {
+        let mut cache = Self::open(root);
+        cache.capacity = Some(capacity);
+        cache.enforce_capacity();
+        cache
+    }
+
+    /// The byte budget, or `None` for the unbounded saved library.
+    pub fn capacity(&self) -> Option<u64> { self.capacity }
+
+    /// Marks `id` as the playing track, which eviction must never drop.
+    pub fn set_pinned(&mut self, id: Option<&str>) {
+        self.pinned = id.map(str::to_string);
+    }
+
+    /// Marks a cached track as recently used so eviction drops older files.
+    pub fn touch(&self, id: &str) {
+        if self.capacity.is_none() { return; }
+        let Some(root) = &self.root else { return };
+        let Some(saved) = self.index.get(id) else { return };
+        if let Ok(file) = std::fs::OpenOptions::new().write(true).open(root.join(&saved.file)) {
+            let _ = file.set_modified(std::time::SystemTime::now());
+        }
     }
 
     pub fn set_detached(&mut self, detached: bool) {
@@ -147,6 +199,9 @@ impl Library {
         let bytes = self.index.values().filter_map(|s| root.join(&s.file).metadata().ok()).map(|m| m.len()).sum();
         (self.index.len(), bytes)
     }
+
+    /// Total bytes on disk (0 when disabled).
+    pub fn total_bytes(&self) -> u64 { self.stats().1 }
 
     /// Builds a browsable copy of the library under `dest` (same
     /// `<Artist>/<Artist> — <Title>.<ext>` layout). Uses hard links when
@@ -287,6 +342,7 @@ impl Library {
                     );
                     let _ = self.save_index();
                 }
+                self.enforce_capacity();
                 out.push(Finished::Saved { id: job.track.id.clone(), title: job.track.title.clone() });
             } else {
                 let _ = std::fs::remove_file(&job.part);
@@ -310,6 +366,44 @@ impl Library {
         self.save_index()
     }
 
+    /// Drops least-recently-used files until the total fits the byte budget.
+    /// The playing track and any running download are never evicted.
+    fn enforce_capacity(&mut self) {
+        let Some(capacity) = self.capacity else { return };
+        let Some(root) = self.root.clone() else { return };
+        let size_of = |file: &str| root.join(file).metadata().map_or(0, |m| m.len());
+        let mut total: u64 = self.index.values().map(|s| size_of(&s.file)).sum();
+        if total <= capacity { return; }
+        let used = |file: &str| {
+            root.join(file)
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs())
+        };
+        let mut candidates: Vec<(u64, String)> = self
+            .index
+            .iter()
+            .filter(|(id, _)| self.pinned.as_deref() != Some(id.as_str()) && !self.jobs.contains_key(*id))
+            .map(|(id, saved)| (used(&saved.file), id.clone()))
+            .collect();
+        candidates.sort();
+        let mut removed = false;
+        for (_, id) in candidates {
+            if total <= capacity { break; }
+            let Some(saved) = self.index.remove(&id) else { continue };
+            let path = root.join(&saved.file);
+            total = total.saturating_sub(size_of(&saved.file));
+            let _ = std::fs::remove_file(&path);
+            if let Some(dir) = path.parent().filter(|d| *d != root.as_path()) {
+                let _ = std::fs::remove_dir(dir);
+            }
+            removed = true;
+        }
+        if removed { let _ = self.save_index(); }
+    }
+
     fn save_index(&self) -> Result<()> {
         let Some(root) = &self.root else { return Ok(()) };
         std::fs::create_dir_all(root)?;
@@ -327,6 +421,20 @@ impl Drop for Library {
             job.proc.kill();
             let _ = std::fs::remove_file(&job.part);
         }
+    }
+}
+
+/// Human-readable size for the cache caption, e.g. `1.5 GB` or `512 MB`.
+pub fn human_size(bytes: u64) -> String {
+    let b = bytes as f64;
+    if b >= 1e9 {
+        format!("{:.1} GB", b / 1e9)
+    } else if b >= 1e6 {
+        format!("{:.0} MB", b / 1e6)
+    } else if b >= 1e3 {
+        format!("{:.0} KB", b / 1e3)
+    } else {
+        format!("{bytes} B")
     }
 }
 
@@ -512,5 +620,80 @@ mod tests {
         let leftovers: Vec<_> = super::walk(&dir.join("lib"));
         assert!(leftovers.iter().all(|p| !p.to_string_lossy().ends_with(".part")), "{leftovers:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A cache dir holding three 400-byte files, oldest first, with its index.
+    fn cache_with_three(dir: &Path) -> PathBuf {
+        let root = dir.join("cache");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut index = HashMap::new();
+        for (id, file) in [("a", "A/a.flac"), ("b", "B/b.flac"), ("c", "C/c.flac")] {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, vec![0u8; 400]).unwrap();
+            index.insert(
+                id.to_string(),
+                Saved { track: track(id, id), file: file.into(), quality: "q".into(), codec: "flac".into(), bitrate_kbps: 0 },
+            );
+        }
+        std::fs::write(root.join("library.json"), serde_json::to_string(&index).unwrap()).unwrap();
+        root
+    }
+
+    #[test]
+    fn cache_evicts_the_least_recently_used_files() {
+        let dir = temp_dir("cache-evict");
+        let root = cache_with_three(&dir);
+        // Room for two of the three files: the oldest is dropped.
+        let cache = Library::open_cache(root.clone(), 900);
+        assert_eq!(cache.stats().0, 2);
+        assert!(!root.join("A/a.flac").exists(), "the oldest file is evicted first");
+        assert!(root.join("B/b.flac").exists() && root.join("C/c.flac").exists());
+        assert_eq!(cache.total_bytes(), 800);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cache_never_evicts_the_playing_track() {
+        let dir = temp_dir("cache-pin");
+        let root = cache_with_three(&dir);
+        let mut cache = Library::open(root.clone());
+        cache.capacity = Some(900);
+        cache.pinned = Some("a".into());
+        cache.enforce_capacity();
+        assert!(root.join("A/a.flac").exists(), "the pinned track stays");
+        assert!(!root.join("B/b.flac").exists(), "the next-oldest goes instead");
+        assert!(root.join("C/c.flac").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn touching_a_file_makes_it_the_most_recent() {
+        let dir = temp_dir("cache-touch");
+        let root = cache_with_three(&dir);
+        // Give the files distinct ages, then touch "a" so it becomes newest.
+        let stamp = |file: &str, secs: u64| {
+            let f = std::fs::OpenOptions::new().write(true).open(root.join(file)).unwrap();
+            f.set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(secs)).unwrap();
+        };
+        stamp("A/a.flac", 1_000);
+        stamp("B/b.flac", 2_000);
+        stamp("C/c.flac", 3_000);
+        let mut cache = Library::open(root.clone());
+        cache.capacity = Some(900);
+        cache.touch("a");
+        cache.enforce_capacity();
+        assert!(root.join("A/a.flac").exists(), "the touched file is kept");
+        assert!(!root.join("B/b.flac").exists(), "the oldest (untouched) file goes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sizes_are_human_readable() {
+        assert_eq!(human_size(0), "0 B");
+        assert_eq!(human_size(999), "999 B");
+        assert_eq!(human_size(1_600), "2 KB");
+        assert_eq!(human_size(2_600_000), "3 MB");
+        assert_eq!(human_size(1_500_000_000), "1.5 GB");
     }
 }

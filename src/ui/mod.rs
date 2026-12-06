@@ -189,7 +189,9 @@ fn draw_main(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     // Column C: library and track card.
     let ccol = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(Section::ALL.len() as u16 + 2), Constraint::Min(6)])
+        // The section nav keeps its full height; the track card below yields
+        // first and cuts its tail on a short terminal.
+        .constraints([Constraint::Length(app.visible_sections().len() as u16 + 2), Constraint::Min(0)])
         .spacing(1)
         .split(cols[2]);
     draw_library(frame, ccol[0], app, p);
@@ -331,7 +333,10 @@ fn draw_library(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let t = app.lang.t();
     let focused = app.focus == Focus::Nav;
     let inner = hud_panel(frame, area, t.lbl_library, t.hint_library, focused, p);
-    let items: Vec<ListItem> = Section::ALL
+    // Hidden sections (the cache online) are omitted; the cursor maps onto the
+    // displayed rows rather than the full `Section::ALL` list.
+    let visible = app.visible_sections();
+    let items: Vec<ListItem> = visible
         .iter()
         .map(|s| {
             let label = if app.section_available(*s) { p.text } else { p.muted };
@@ -342,7 +347,9 @@ fn draw_library(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
         })
         .collect();
     let highlight = if focused { Style::default().bg(p.fill).add_modifier(Modifier::BOLD) } else { Style::default().add_modifier(Modifier::BOLD) };
-    let mut state = ListState::default().with_selected(Some(app.section));
+    let current = Section::ALL.get(app.section).copied();
+    let selected = visible.iter().position(|s| Some(*s) == current);
+    let mut state = ListState::default().with_selected(selected);
     frame.render_stateful_widget(List::new(items).highlight_style(highlight).highlight_symbol("› "), inner, &mut state);
 }
 
@@ -757,6 +764,15 @@ mod tests {
         press(&mut a, KeyCode::Char('i'));
         let en = render(&a, 130, 40);
         assert!(en.contains("Library") && en.contains("Playing") && en.contains("Visualizer"));
+    }
+
+    #[test]
+    fn cache_section_is_drawn_only_offline() {
+        let mut a = app();
+        assert!(!render(&a, 130, 40).contains("Кэш"), "the cache is hidden online");
+        a.conn = crate::mode::Mode::Offline;
+        assert!(render(&a, 130, 40).contains("Кэш"), "the cache is listed offline");
+        assert!(render(&a, 80, 24).contains("Кэш"), "the cache is listed on a small terminal");
     }
 
     #[test]

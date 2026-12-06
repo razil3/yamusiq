@@ -177,6 +177,15 @@ fn open_library() -> library::Library {
     library::Library::open(root)
 }
 
+/// Opens the playback cache; a zero budget turns caching off entirely.
+fn open_cache(config: &Config) -> library::Library {
+    let capacity = config.cache_size.unwrap_or(cli::DEFAULT_CACHE_BYTES);
+    match library::Library::cache_root().filter(|_| capacity > 0) {
+        Some(root) => library::Library::open_cache(root, capacity),
+        None => library::Library::disabled(),
+    }
+}
+
 fn main() {
     if let Err(e) = real_main() {
         eprintln!("yamusiq: {e:#}");
@@ -187,10 +196,33 @@ fn main() {
 fn real_main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |f: &str| args.iter().any(|a| a == f);
-    if let Some(bad) = args.iter().find(|a| !cli::FLAGS.contains(&a.as_str())) {
-        eprintln!("yamusiq: неизвестный аргумент {bad}\n\n{}", cli::USAGE);
+    // The value of `--cache-size` is not a flag of its own; skip it while
+    // checking for unknown arguments, and accept the `--cache-size=1GB` form.
+    let mut skip_value = false;
+    for a in &args {
+        if std::mem::take(&mut skip_value) {
+            continue;
+        }
+        if a == "--cache-size" {
+            skip_value = true;
+            continue;
+        }
+        if a.starts_with("--cache-size=") {
+            continue;
+        }
+        if !cli::FLAGS.contains(&a.as_str()) {
+            eprintln!("yamusiq: неизвестный аргумент {a}\n\n{}", cli::USAGE);
+            std::process::exit(2);
+        }
+    }
+    if skip_value {
+        eprintln!("yamusiq: --cache-size требует значение, например --cache-size 1GB\n\n{}", cli::USAGE);
         std::process::exit(2);
     }
+    let cache_size_arg = args
+        .iter()
+        .find_map(|a| a.strip_prefix("--cache-size=").map(str::to_string))
+        .or_else(|| args.iter().position(|a| a == "--cache-size").and_then(|i| args.get(i + 1)).cloned());
     if has("--help") || has("-h") {
         print!("{}", cli::USAGE);
         return Ok(());
@@ -221,6 +253,14 @@ fn real_main() -> Result<()> {
         config.auto_download = Some(on);
         config.save()?;
         eprintln!("yamusiq: режим «скачивать каждый включённый трек» {}", if on { "включён" } else { "выключен" });
+    }
+
+    // The cache budget is remembered too; the cache itself is opened below.
+    if let Some(spec) = &cache_size_arg {
+        let bytes = cli::parse_size(spec)?;
+        config.cache_size = Some(bytes);
+        config.save()?;
+        eprintln!("yamusiq: предел кэша прослушанного — {}", library::human_size(bytes));
     }
 
     // One-shot actions run without the player and exit.
@@ -263,6 +303,8 @@ fn real_main() -> Result<()> {
     // Downloads run without a controlling terminal (so the title shows
     // yamusiq, not ffmpeg); the app stops them itself on exit.
     library.set_detached(true);
+    let mut cache = open_cache(&config);
+    cache.set_detached(true);
 
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -283,7 +325,7 @@ fn real_main() -> Result<()> {
             stdout().flush()?;
         }
         let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
-        run(&mut terminal, Startup { service, player, library, problem, mode, session, ask })
+        run(&mut terminal, Startup { service, player, library, cache, problem, mode, session, ask })
     })();
     restore_terminal();
     result
@@ -294,6 +336,7 @@ struct Startup {
     service: Box<dyn service::MusicService>,
     player: Box<dyn Player>,
     library: library::Library,
+    cache: library::Library,
     problem: Option<String>,
     mode: Mode,
     session: Option<session::Session>,
@@ -301,7 +344,7 @@ struct Startup {
 }
 
 fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) -> Result<()> {
-    let Startup { service, player, library, problem, mode, session, ask } = startup;
+    let Startup { service, player, library, cache, problem, mode, session, ask } = startup;
     let config = Config::load();
     let lang = config.resolve();
     let offline_backend = session
@@ -313,6 +356,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
     app.quality_pref = config.quality();
     app.auto_download = config.auto_download.unwrap_or(false);
     app.library = library;
+    app.cache = cache;
     app.conn = mode;
     if let Some(session) = session {
         app.restore(session);

@@ -26,6 +26,9 @@ pub struct Config {
     /// The last manual change ended in a working online session.
     #[serde(default, skip_serializing_if = "is_false")]
     pub online_confirmed: bool,
+    /// Playback-cache budget in bytes (`--cache-size`); 1 GiB when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_size: Option<u64>,
 }
 
 fn is_false(value: &bool) -> bool { !*value }
