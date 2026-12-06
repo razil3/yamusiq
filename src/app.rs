@@ -13,6 +13,7 @@ use crate::player::{Player, PlayerState};
 use crate::net::{Job, Outcome, Worker};
 use crate::radio::{self, EventKind};
 use crate::likes;
+use crate::mode::Mode;
 use crate::service::MusicService;
 
 /// The one palette: graphite field, light-grey copy, thin dim line-work and
@@ -169,6 +170,8 @@ pub enum Status {
     SessionRestored(String),
     /// No audio output: browsing works, playback only keeps time.
     AudioDown(String),
+    /// Offline: the saved library still plays, but the catalogue is unreachable.
+    Offline,
 }
 
 impl Status {
@@ -215,6 +218,7 @@ impl Status {
             Self::SyncDone { saved, failed } => fill(t.st_sync_done, &[&saved.to_string(), &failed.to_string()]),
             Self::SyncFailed(e) => fill(t.st_sync_failed, &[e]),
             Self::AudioDown(e) => fill(t.st_audio_down, &[e]),
+            Self::Offline => t.st_offline.into(),
         }
     }
 }
@@ -410,6 +414,8 @@ pub struct App {
     /// Catalogue calls that must never block the screen.
     pub net: Worker,
     pub player: Box<dyn Player>,
+    /// Connectivity mode; offline hides network-only features (see `mode.rs`).
+    pub conn: Mode,
 }
 
 impl App {
@@ -487,6 +493,7 @@ impl App {
             service,
             net,
             player,
+            conn: Mode::Online,
         }
     }
 
@@ -884,6 +891,14 @@ impl App {
             }
             Section::Wave => Job::Wave,
             Section::Likes => Job::Likes,
+            // The saved library is local: show it without asking the backend.
+            Section::Cached if self.conn.is_offline() => {
+                self.net.cancel_list();
+                let tracks = self.library.tracks();
+                self.status = Status::Loaded(ListKind::Cached, tracks.len());
+                self.set_entries(ListKind::Cached, tracks.into_iter().map(Entry::Track).collect());
+                return;
+            }
             Section::Cached => Job::Cached,
             Section::Playlists => Job::Playlists,
         };
@@ -1861,6 +1876,9 @@ impl App {
     }
 
     pub fn load_home(&mut self) {
+        if self.conn.is_offline() {
+            return;
+        }
         if self.list == ListKind::Overview && !self.home.loaded && !self.home.loading {
             self.home.loading = true;
             self.await_job(Job::HomePlaylists);
@@ -3738,5 +3756,25 @@ mod tests {
             press(&mut a, KeyCode::Char('-'));
         }
         assert_eq!(a.volume, 0);
+    }
+
+    #[test]
+    fn offline_mode_does_not_load_home_or_touch_the_network() {
+        let mut a = app();
+        a.conn = Mode::Offline;
+        a.load_home();
+        assert!(!a.home.loading, "offline must not request Home playlists");
+        assert!(!a.net.is_busy(), "offline must not queue a catalogue call");
+        assert_eq!(a.status, Status::Ready);
+    }
+
+    #[test]
+    fn offline_cached_section_reads_the_local_library_without_the_network() {
+        let mut a = app();
+        a.conn = Mode::Offline;
+        a.open_section(Section::Cached);
+        assert_eq!(a.list, ListKind::Cached);
+        assert!(matches!(a.status, Status::Loaded(ListKind::Cached, 0)));
+        assert!(!a.net.is_busy(), "the saved library is local and must not queue a call");
     }
 }

@@ -15,6 +15,7 @@ mod library;
 mod login;
 mod model;
 mod media;
+mod mode;
 mod net;
 mod player;
 mod service;
@@ -42,6 +43,7 @@ use audio::AudioPlayer;
 use config::Config;
 use i18n::Lang;
 use player::{Player, SimPlayer};
+use mode::{Mode, OfflineService};
 use yandex::YandexService;
 
 /// xterm "push/pop window title": keeps the user's own title to restore on exit.
@@ -71,6 +73,32 @@ fn restore_terminal() {
     let _ = stdout().flush();
 }
 
+/// A failed connection attempt, split by whether a fresh sign-in can help.
+enum ConnectError {
+    /// The saved key was rejected: ask for a new one.
+    Auth,
+    /// No usable connection: the TUI starts offline instead of exiting.
+    Network(anyhow::Error),
+}
+
+/// Validates the saved key. Auth failures and network failures are separated so
+/// the TUI can fall back to offline while command-line actions still report the
+/// network problem.
+fn classify(token: &str) -> std::result::Result<YandexService, ConnectError> {
+    match YandexService::connect(token) {
+        Ok(service) => Ok(service),
+        Err(e) if YandexService::is_auth_error(&e) => Err(ConnectError::Auth),
+        Err(e) => Err(ConnectError::Network(e)),
+    }
+}
+
+fn auth_reason(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Ru => "Сохранённый ключ больше не принимается (истёк или отозван) — нужен новый.",
+        Lang::En => "The saved key is no longer accepted (expired or revoked) — a new one is needed.",
+    }
+}
+
 /// Signs in with the saved key, or asks for one (first run, or the saved key
 /// stopped working). Network problems are reported, not papered over.
 fn connect(lang: Lang, force_login: bool) -> Result<YandexService> {
@@ -81,16 +109,49 @@ fn connect(lang: Lang, force_login: bool) -> Result<YandexService> {
         return login::login(lang, None);
     };
     eprintln!("yamusiq: подключаюсь к Яндекс Музыке…");
-    match YandexService::connect(&token) {
+    match classify(&token) {
         Ok(service) => Ok(service),
-        Err(e) if YandexService::is_auth_error(&e) => {
-            let reason = match lang {
-                Lang::Ru => "Сохранённый ключ больше не принимается (истёк или отозван) — нужен новый.",
-                Lang::En => "The saved key is no longer accepted (expired or revoked) — a new one is needed.",
-            };
-            login::login(lang, Some(reason))
+        Err(ConnectError::Auth) => login::login(lang, Some(auth_reason(lang))),
+        Err(ConnectError::Network(e)) => Err(e.context("нет связи с Яндекс Музыкой")),
+    }
+}
+
+/// The backend name kept for the offline catalogue so a saved session still
+/// restores: the session stores the account name, and reusing it lets the same
+/// listener resume across an offline restart.
+fn offline_name(session: Option<&session::Session>) -> String {
+    session
+        .map(|s| s.backend.clone())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "YANDEX".to_string())
+}
+
+/// Picks the startup mode and catalogue. Without a network the TUI starts
+/// offline (saved tracks still play) instead of exiting.
+fn choose_service(
+    lang: Lang,
+    force_login: bool,
+    offline: bool,
+    session: Option<&session::Session>,
+) -> Result<(Mode, Box<dyn service::MusicService>)> {
+    if offline {
+        eprintln!("yamusiq: офлайн-режим");
+        return Ok((Mode::Offline, Box::new(OfflineService::named(offline_name(session)))));
+    }
+    if force_login {
+        return Ok((Mode::Online, Box::new(login::login(lang, None)?)));
+    }
+    let Some(token) = config::token() else {
+        return Ok((Mode::Online, Box::new(login::login(lang, None)?)));
+    };
+    eprintln!("yamusiq: подключаюсь к Яндекс Музыке…");
+    match classify(&token) {
+        Ok(service) => Ok((Mode::Online, Box::new(service))),
+        Err(ConnectError::Auth) => Ok((Mode::Online, Box::new(login::login(lang, Some(auth_reason(lang)))?))),
+        Err(ConnectError::Network(_)) => {
+            eprintln!("yamusiq: нет связи — офлайн-режим");
+            Ok((Mode::Offline, Box::new(OfflineService::named(offline_name(session)))))
         }
-        Err(e) => Err(e.context("нет связи с Яндекс Музыкой")),
     }
 }
 
@@ -159,6 +220,7 @@ fn real_main() -> Result<()> {
             cli::remove_all(&mut lib, has("--yes") || has("-y"))?;
         }
         if has("--download-fav") {
+            anyhow::ensure!(!has("--offline"), "--download-fav требует сеть и несовместим с --offline");
             let service = connect(lang, has("--login"))?;
             cli::download_fav(&service, &mut lib, config.quality())?;
         }
@@ -169,7 +231,8 @@ fn real_main() -> Result<()> {
     }
 
     if startup::open_terminal_if_needed(&args)? { return Ok(()); }
-    let service = connect(lang, has("--login"))?;
+    let session = session::Session::load();
+    let (mode, service) = choose_service(lang, has("--login"), has("--offline"), session.as_ref())?;
     let (player, problem): (Box<dyn Player>, Option<String>) = match AudioPlayer::new() {
         Ok(p) => (Box::new(p), None),
         // Browsing still works without an audio device; playback keeps time only.
@@ -199,7 +262,7 @@ fn real_main() -> Result<()> {
             stdout().flush()?;
         }
         let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
-        run(&mut terminal, Box::new(service), player, library, problem)
+        run(&mut terminal, service, player, library, problem, mode, session)
     })();
     restore_terminal();
     result
@@ -211,6 +274,8 @@ fn run(
     player: Box<dyn Player>,
     library: library::Library,
     problem: Option<String>,
+    mode: Mode,
+    session: Option<session::Session>,
 ) -> Result<()> {
     let config = Config::load();
     let lang = config.resolve();
@@ -218,10 +283,15 @@ fn run(
     app.quality_pref = config.quality();
     app.auto_download = config.auto_download.unwrap_or(false);
     app.library = library;
-    if let Some(session) = session::Session::load() {
+    app.conn = mode;
+    if let Some(session) = session {
         app.restore(session);
     }
-    app.load_home();
+    if mode.is_offline() {
+        app.status = app::Status::Offline;
+    } else {
+        app.load_home();
+    }
     let audio_available = problem.is_none();
     if let Some(problem) = problem {
         app.status = app::Status::AudioDown(problem);
@@ -284,5 +354,54 @@ mod terminal_tests {
         let mut unchanged = Vec::new();
         reset_background(&mut unchanged, &AtomicBool::new(false)).unwrap();
         assert!(unchanged.is_empty(), "do not reset a background the app never changed");
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    use crate::app::{Focus, ListKind, PlaybackMode};
+
+    fn session_with(backend: &str) -> session::Session {
+        session::Session {
+            backend: backend.to_string(),
+            list: ListKind::Overview,
+            entries: Vec::new(),
+            selected: 0,
+            playlist_parent: None,
+            playlist_parent_kind: None,
+            section: 0,
+            focus: Focus::Nav,
+            queue: Vec::new(),
+            queue_pos: None,
+            position_secs: 0.0,
+            radio: None,
+            radio_list: None,
+            likes_list: None,
+            likes_queue: None,
+            mode: PlaybackMode::All,
+            volume: 70,
+        }
+    }
+
+    #[test]
+    fn offline_name_defaults_and_follows_the_saved_session() {
+        assert_eq!(offline_name(None), "YANDEX");
+        assert_eq!(offline_name(Some(&session_with("YANDEX · tester"))), "YANDEX · tester");
+    }
+
+    #[test]
+    fn offline_flag_starts_offline_without_touching_the_network() {
+        let session = session_with("YANDEX · tester");
+        let (mode, service) = choose_service(Lang::Ru, false, true, Some(&session)).unwrap();
+        assert_eq!(mode, Mode::Offline);
+        assert_eq!(service.name(), "YANDEX · tester");
+        assert!(service.likes().is_err());
+    }
+
+    #[test]
+    fn offline_flag_is_registered_and_documented() {
+        assert!(cli::FLAGS.contains(&"--offline"));
+        assert!(cli::USAGE.contains("--offline"));
     }
 }

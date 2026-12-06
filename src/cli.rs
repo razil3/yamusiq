@@ -17,6 +17,7 @@ pub const USAGE: &str = "yamusiq — Яндекс Музыка в термина
   yamusiq                          открыть плеер (при первом запуске — вход в Яндекс Музыку)
   yamusiq --login                  войти заново / сменить аккаунт, затем открыть плеер
   yamusiq --logout                 забыть сохранённый ключ
+  yamusiq --offline                запустить без сети (играет «Сохранённое»)
   yamusiq --version                показать версию
 
 Режим скачивания (запоминается):
@@ -32,9 +33,10 @@ pub const USAGE: &str = "yamusiq — Яндекс Музыка в термина
 ";
 
 /// Flags yamusiq understands.
-pub const FLAGS: [&str; 13] = [
+pub const FLAGS: [&str; 14] = [
     "--login",
     "--logout",
+    "--offline",
     "--version",
     "--download-all",
     "--dont-download-all",
