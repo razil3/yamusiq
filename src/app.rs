@@ -226,6 +226,26 @@ impl Status {
     }
 }
 
+/// A connectivity action requested from the mode dialog. `main` owns the
+/// sign-in and connection logic, so it performs the request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModeRequest { Online, Offline, Login }
+
+/// Rows in the mode dialog: go online, go offline, sign in, close.
+pub const MODE_ACTIONS: usize = 4;
+
+/// The `m` modal: switch modes, check the connection and sign in.
+#[derive(Debug)]
+pub struct ModeDialog {
+    pub selected: usize,
+    /// Shown before the first frame of a manual session (the pre-launch ask).
+    pub initial: bool,
+    /// A connectivity check runs in the background.
+    pub probing: bool,
+    /// Transient message under the list (e.g. a failed check).
+    pub note: Option<String>,
+}
+
 /// Small xorshift PRNG; good enough for shuffle and avoids a dependency.
 pub struct Rng(u64);
 
@@ -419,6 +439,10 @@ pub struct App {
     pub player: Box<dyn Player>,
     /// Connectivity mode; offline hides network-only features (see `mode.rs`).
     pub conn: Mode,
+    /// The `m` mode dialog, when open.
+    pub mode_dialog: Option<ModeDialog>,
+    /// A mode action the dialog asked for; consumed by `main`.
+    pending_mode: Option<ModeRequest>,
 }
 
 impl App {
@@ -497,6 +521,8 @@ impl App {
             net,
             player,
             conn: Mode::Online,
+            mode_dialog: None,
+            pending_mode: None,
         }
     }
 
@@ -591,6 +617,10 @@ impl App {
             self.should_quit = true;
             return;
         }
+        if self.mode_dialog.is_some() {
+            self.on_mode_key(code);
+            return;
+        }
         if self.link_dialog.is_some() {
             self.on_link_key(code);
             return;
@@ -634,6 +664,7 @@ impl App {
                 self.status = Status::Lyrics(self.show_lyrics);
             }
             KeyCode::Char('o') => self.cycle_quality(),
+            KeyCode::Char('m') => self.open_mode_dialog(false),
             KeyCode::Left if key.modifiers.contains(KeyModifiers::SHIFT) => self.back_to_parent(),
             KeyCode::Left if self.home_focused() => self.move_home(-1),
             KeyCode::Right if self.home_focused() => self.move_home(1),
@@ -910,6 +941,71 @@ impl App {
             self.open_section(Section::Cached);
         }
         self.status = Status::Offline;
+    }
+
+    /// Opens the `m` mode dialog. `initial` marks the pre-launch ask.
+    pub fn open_mode_dialog(&mut self, initial: bool) {
+        self.mode_dialog = Some(ModeDialog { selected: 0, initial, probing: false, note: None });
+    }
+
+    /// The action the dialog asked for, if any (performed by `main`).
+    pub fn take_mode_request(&mut self) -> Option<ModeRequest> { self.pending_mode.take() }
+
+    /// Marks the background connectivity check as running.
+    pub fn mode_probing(&mut self, probing: bool) {
+        if let Some(dialog) = self.mode_dialog.as_mut() {
+            dialog.probing = probing;
+            if probing { dialog.note = None; }
+        }
+    }
+
+    /// Shows a message under the mode list (a failed check, a hint).
+    pub fn mode_note(&mut self, note: impl Into<String>) {
+        if let Some(dialog) = self.mode_dialog.as_mut() {
+            dialog.probing = false;
+            dialog.note = Some(note.into());
+        }
+    }
+
+    /// Switches to `mode` with a fresh catalogue handle and a new worker.
+    pub fn apply_mode(&mut self, mode: Mode, service: Box<dyn MusicService>) {
+        self.conn = mode;
+        self.service = service;
+        self.net = Worker::spawn(self.service.clone_boxed());
+        self.mode_dialog = None;
+        if mode.is_offline() {
+            self.start_offline();
+        } else {
+            // Returning online lands on Home, where the catalogue shows.
+            self.open_section(Section::Home);
+        }
+    }
+
+    fn on_mode_key(&mut self, code: KeyCode) {
+        let Some((initial, selected, probing)) =
+            self.mode_dialog.as_ref().map(|d| (d.initial, d.selected, d.probing))
+        else { return };
+        match code {
+            KeyCode::Esc => {
+                self.mode_dialog = None;
+                if initial {
+                    self.status = if self.conn.is_offline() { Status::Offline } else { Status::Ready };
+                }
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                if let Some(d) = self.mode_dialog.as_mut() { d.selected = d.selected.saturating_sub(1); }
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if let Some(d) = self.mode_dialog.as_mut() { d.selected = (d.selected + 1).min(MODE_ACTIONS - 1); }
+            }
+            KeyCode::Enter if !probing => match selected {
+                0 => self.pending_mode = Some(ModeRequest::Online),
+                1 => self.pending_mode = Some(ModeRequest::Offline),
+                2 => self.pending_mode = Some(ModeRequest::Login),
+                _ => self.mode_dialog = None,
+            },
+            _ => {}
+        }
     }
 
     fn open_section(&mut self, section: Section) {
@@ -3920,5 +4016,50 @@ mod tests {
         a.start_offline();
         assert_eq!(a.list, ListKind::Cached);
         assert_eq!(a.status, Status::Offline);
+    }
+
+    #[test]
+    fn mode_dialog_requests_online_and_offline() {
+        let mut a = app();
+        a.open_mode_dialog(false);
+        a.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(a.take_mode_request(), Some(ModeRequest::Online));
+        a.open_mode_dialog(false);
+        a.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        a.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(a.take_mode_request(), Some(ModeRequest::Offline));
+    }
+
+    #[test]
+    fn mode_dialog_close_row_dismisses_it() {
+        let mut a = app();
+        a.open_mode_dialog(false);
+        for _ in 0..MODE_ACTIONS - 1 {
+            a.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        }
+        a.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(a.mode_dialog.is_none());
+        assert!(a.take_mode_request().is_none());
+    }
+
+    #[test]
+    fn apply_mode_switches_mode_and_closes_the_dialog() {
+        let mut a = app();
+        a.open_mode_dialog(true);
+        a.apply_mode(Mode::Offline, Box::new(crate::mode::OfflineService::named("YANDEX")));
+        assert_eq!(a.conn, Mode::Offline);
+        assert!(a.mode_dialog.is_none());
+        assert_eq!(a.list, ListKind::Cached);
+    }
+
+    #[test]
+    fn returning_online_opens_home() {
+        let mut a = app();
+        a.conn = Mode::Offline;
+        a.start_offline();
+        assert_eq!(a.list, ListKind::Cached);
+        a.apply_mode(Mode::Online, Box::new(crate::testing::FakeService::default()));
+        assert_eq!(a.conn, Mode::Online);
+        assert_eq!(a.list, ListKind::Overview);
     }
 }

@@ -25,6 +25,34 @@ pub enum Mode {
 impl Mode {
     /// `true` when catalogue calls must not touch the network.
     pub fn is_offline(self) -> bool { matches!(self, Mode::Offline | Mode::Local) }
+
+    /// Index into the translated mode names.
+    pub fn index(self) -> usize {
+        match self {
+            Mode::Online => 0,
+            Mode::Offline => 1,
+            Mode::Local => 2,
+        }
+    }
+
+    /// Stable identifier persisted in the config.
+    pub fn id(self) -> &'static str {
+        match self {
+            Mode::Online => "online",
+            Mode::Offline => "offline",
+            Mode::Local => "local",
+        }
+    }
+
+    #[allow(dead_code)] // used when the local mode reads the saved mode (task 1d)
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "online" => Some(Mode::Online),
+            "offline" => Some(Mode::Offline),
+            "local" => Some(Mode::Local),
+            _ => None,
+        }
+    }
 }
 
 /// Message reported for every catalogue call attempted without a connection.

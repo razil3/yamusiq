@@ -58,6 +58,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         draw_help(frame, area, app, p);
     }
     if app.link_dialog.is_some() { draw_link_dialog(frame, area, app, p); }
+    if app.mode_dialog.is_some() { draw_mode_dialog(frame, area, app, p); }
 }
 
 // ── primitives ───────────────────────────────────────────────────────────────
@@ -468,6 +469,37 @@ fn draw_link_dialog(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     if dialog.loading { lines.push(Line::from(Span::styled(t.buffering, Style::default().fg(p.muted)))); }
     if let Some(error) = &dialog.error { lines.push(Line::from(Span::styled(error.clone(), Style::default().fg(p.text)))); }
     frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }), inner);
+}
+
+fn draw_mode_dialog(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
+    let Some(dialog) = &app.mode_dialog else { return };
+    let t = app.lang.t();
+    let w = area.width.min(64);
+    let h = area.height.min(11);
+    let popup = Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h };
+    frame.render_widget(Clear, popup);
+    let inner = framed_panel(frame, popup, t.mode_title, t.mode_hint, true, p);
+    let mut lines = vec![
+        Line::from(Span::styled(fill(t.mode_now, &[t.mode_names[app.conn.index()]]), Style::default().fg(p.muted))),
+        Line::from(""),
+    ];
+    for (i, action) in t.mode_actions.iter().enumerate() {
+        let marker = if i == dialog.selected { "› " } else { "  " };
+        let style = if i == dialog.selected {
+            Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(p.text)
+        };
+        lines.push(Line::from(Span::styled(format!("{marker}{action}"), style)));
+    }
+    if dialog.probing {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(t.mode_probing, Style::default().fg(p.muted))));
+    } else if let Some(note) = &dialog.note {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(note.clone(), Style::default().fg(p.text))));
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 fn draw_help(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {

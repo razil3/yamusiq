@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::Lang;
 use crate::model::Quality;
 
-#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lang: Option<String>,
@@ -17,7 +17,18 @@ pub struct Config {
     /// Save every track that starts playing (`--download-all`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_download: Option<bool>,
+    /// Last connectivity mode: "online", "offline" or "local".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// The mode was changed by hand at least once.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mode_manual: bool,
+    /// The last manual change ended in a working online session.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub online_confirmed: bool,
 }
+
+fn is_false(value: &bool) -> bool { !*value }
 
 impl Config {
     pub fn path() -> Option<PathBuf> {
@@ -59,9 +70,6 @@ impl Config {
         self.quality.as_deref().and_then(Quality::from_id).unwrap_or_default()
     }
 
-    pub fn from_state(lang: Lang, quality: Quality, auto_download: bool) -> Self {
-        Self { lang: Some(lang.id().into()), quality: Some(quality.id().into()), auto_download: Some(auto_download) }
-    }
 }
 
 /// Yandex Music OAuth token: `YAMUSIQ_TOKEN`, else the `token` file next to
@@ -107,7 +115,12 @@ mod tests {
 
     #[test]
     fn round_trips_and_tolerates_old_keys() {
-        let c = Config::from_state(Lang::En, Quality::Normal, true);
+        let c = Config {
+            lang: Some(Lang::En.id().into()),
+            quality: Some(Quality::Normal.id().into()),
+            auto_download: Some(true),
+            ..Config::default()
+        };
         assert_eq!(c.auto_download, Some(true));
         assert_eq!(c.quality(), Quality::Normal);
         let json = serde_json::to_string(&c).unwrap();

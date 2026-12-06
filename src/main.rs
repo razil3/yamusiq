@@ -38,7 +38,7 @@ use crossterm::{
 };
 use ratatui::{backend::CrosstermBackend, Terminal};
 
-use app::App;
+use app::{App, ModeRequest};
 use audio::AudioPlayer;
 use config::Config;
 use i18n::Lang;
@@ -232,7 +232,14 @@ fn real_main() -> Result<()> {
 
     if startup::open_terminal_if_needed(&args)? { return Ok(()); }
     let session = session::Session::load();
-    let (mode, service) = choose_service(lang, has("--login"), has("--offline"), session.as_ref())?;
+    // Ask before launch once the mode has been changed by hand, unless the last
+    // manual change ended in a working online session.
+    let ask = !has("--offline") && !has("--login") && config.mode_manual && !config.online_confirmed;
+    let (mode, service) = if ask {
+        (Mode::Offline, Box::new(OfflineService::named(offline_name(session.as_ref()))) as Box<dyn service::MusicService>)
+    } else {
+        choose_service(lang, has("--login"), has("--offline"), session.as_ref())?
+    };
     let (player, problem): (Box<dyn Player>, Option<String>) = match AudioPlayer::new() {
         Ok(p) => (Box::new(p), None),
         // Browsing still works without an audio device; playback keeps time only.
@@ -262,23 +269,32 @@ fn real_main() -> Result<()> {
             stdout().flush()?;
         }
         let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
-        run(&mut terminal, service, player, library, problem, mode, session)
+        run(&mut terminal, Startup { service, player, library, problem, mode, session, ask })
     })();
     restore_terminal();
     result
 }
 
-fn run(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+/// Everything the TUI loop needs to start, gathered to keep `run` tidy.
+struct Startup {
     service: Box<dyn service::MusicService>,
     player: Box<dyn Player>,
     library: library::Library,
     problem: Option<String>,
     mode: Mode,
     session: Option<session::Session>,
-) -> Result<()> {
+    ask: bool,
+}
+
+fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) -> Result<()> {
+    let Startup { service, player, library, problem, mode, session, ask } = startup;
     let config = Config::load();
     let lang = config.resolve();
+    let offline_backend = session
+        .as_ref()
+        .map(|s| s.backend.clone())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "YANDEX".to_string());
     let mut app = App::new(service, player, lang);
     app.quality_pref = config.quality();
     app.auto_download = config.auto_download.unwrap_or(false);
@@ -292,15 +308,54 @@ fn run(
     } else {
         app.load_home();
     }
+    if ask {
+        app.open_mode_dialog(true);
+    }
     let audio_available = problem.is_none();
     if let Some(problem) = problem {
         app.status = app::Status::AudioDown(problem);
     }
+    let mut manual = config.mode_manual;
+    let mut online_ok = config.online_confirmed;
+    let mut probe: Option<std::sync::mpsc::Receiver<anyhow::Result<YandexService>>> = None;
     // A windowless AppKit pump services MediaPlayer callbacks. Do not claim
     // system playback when the audio device failed and SimPlayer is in use.
     let mut media = audio_available.then(media::Controls::new);
     let mut titled = None;
     while !app.should_quit {
+        if let Some(request) = app.take_mode_request() {
+            match request {
+                ModeRequest::Offline => {
+                    app.apply_mode(Mode::Offline, Box::new(OfflineService::named(offline_backend.clone())));
+                    manual = true;
+                    online_ok = false;
+                }
+                ModeRequest::Online => match config::token() {
+                    Some(token) => {
+                        app.mode_probing(true);
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || { let _ = tx.send(YandexService::connect(&token)); });
+                        probe = Some(rx);
+                    }
+                    None => app.mode_note(app.lang.t().mode_no_token),
+                },
+                ModeRequest::Login => app.mode_note(app.lang.t().mode_login_hint),
+            }
+        }
+        if let Some(rx) = probe.as_ref() {
+            use std::sync::mpsc::TryRecvError;
+            match rx.try_recv() {
+                Ok(Ok(service)) => {
+                    app.apply_mode(Mode::Online, Box::new(service));
+                    manual = true;
+                    online_ok = true;
+                    probe = None;
+                }
+                Ok(Err(_)) => { app.mode_note(app.lang.t().mode_no_network); probe = None; }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => { app.mode_note(app.lang.t().mode_no_network); probe = None; }
+            }
+        }
         if let Some(media) = media.as_mut() {
             for command in media.poll() { app.on_media_command(command); }
             let snapshot = app.media_snapshot();
@@ -325,7 +380,13 @@ fn run(
     }
     // Remember where we were; a failed write must not spoil the exit.
     let _ = app.snapshot().save();
-    let updated = Config::from_state(app.lang, app.quality_pref, app.auto_download);
+    let mut updated = config.clone();
+    updated.lang = Some(app.lang.id().into());
+    updated.quality = Some(app.quality_pref.id().into());
+    updated.auto_download = Some(app.auto_download);
+    updated.mode = Some(app.conn.id().into());
+    updated.mode_manual = manual;
+    updated.online_confirmed = online_ok;
     if updated != config {
         // Losing a preference is not worth failing the exit over.
         let _ = updated.save();
