@@ -68,6 +68,25 @@ fn text_width(s: &str) -> usize {
     Span::raw(s).width()
 }
 
+/// Truncate `s` to at most `max_width` display columns, using the same width
+/// calculation as `text_width` (via `unicode-width` through ratatui).
+fn truncate_by_width(s: &str, max_width: usize) -> String {
+    if max_width == 0 {
+        return String::new();
+    }
+    let mut width = 0;
+    let mut result = String::new();
+    for ch in s.chars() {
+        let ch_width = Span::raw(ch.to_string()).width();
+        if width + ch_width > max_width {
+            break;
+        }
+        result.push(ch);
+        width += ch_width;
+    }
+    result
+}
+
 fn set(buf: &mut Buffer, area: Rect, x: u16, y: u16, sym: &str, style: Style) {
     if x < area.width && y < area.height {
         buf[(area.x + x, area.y + y)].set_symbol(sym).set_style(style);
@@ -548,20 +567,20 @@ fn draw_help(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     frame.render_widget(Clear, popup);
     let inner = framed_panel(frame, popup, t.lbl_help, t.hint_help, true, p);
     let key_w = t.help.iter().map(|(k, _)| text_width(k)).max().unwrap_or(0);
-    // Reserve space for the key column + padding + a small right margin.
-    let desc_max = usize::from(inner.width).saturating_sub(key_w + 6);
+    // The key column is " {k:<key_w$}  " = 1 + key_w + 2 = key_w + 3 chars.
+    let desc_max = usize::from(inner.width).saturating_sub(key_w + 3);
     let mut lines = vec![Line::from("")];
     lines.extend(t.help.iter().map(|(k, d)| {
         if k.is_empty() {
             let desc = if desc_max > 0 {
-                d.chars().take(desc_max).collect::<String>()
+                truncate_by_width(d, desc_max)
             } else {
                 String::new()
             };
             return Line::from(Span::styled(format!(" {desc}"), Style::default().fg(p.muted).add_modifier(Modifier::ITALIC)));
         }
         let desc = if desc_max > 0 {
-            d.chars().take(desc_max).collect::<String>()
+            truncate_by_width(d, desc_max)
         } else {
             String::new()
         };
