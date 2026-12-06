@@ -28,6 +28,7 @@ mod ui;
 mod yandex;
 
 use std::io::{self, stdout, Write};
+use std::path::PathBuf;
 use std::time::Duration;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -196,14 +197,15 @@ fn main() {
 fn real_main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |f: &str| args.iter().any(|a| a == f);
-    // The value of `--cache-size` is not a flag of its own; skip it while
-    // checking for unknown arguments, and accept the `--cache-size=1GB` form.
+    // The value of `--cache-size` and `--library` are not flags of their own;
+    // skip them while checking for unknown arguments, and accept the
+    // `--cache-size=1GB` form.
     let mut skip_value = false;
     for a in &args {
         if std::mem::take(&mut skip_value) {
             continue;
         }
-        if a == "--cache-size" {
+        if a == "--cache-size" || a == "--library" {
             skip_value = true;
             continue;
         }
@@ -223,6 +225,10 @@ fn real_main() -> Result<()> {
         .iter()
         .find_map(|a| a.strip_prefix("--cache-size=").map(str::to_string))
         .or_else(|| args.iter().position(|a| a == "--cache-size").and_then(|i| args.get(i + 1)).cloned());
+    let library_arg = args
+        .iter()
+        .find_map(|a| a.strip_prefix("--library=").map(str::to_string))
+        .or_else(|| args.iter().position(|a| a == "--library").and_then(|i| args.get(i + 1)).cloned());
     if has("--help") || has("-h") {
         print!("{}", cli::USAGE);
         return Ok(());
@@ -261,6 +267,20 @@ fn real_main() -> Result<()> {
         config.cache_size = Some(bytes);
         config.save()?;
         eprintln!("yamusiq: предел кэша прослушанного — {}", library::human_size(bytes));
+    }
+
+    // The local music folder can be set from the CLI; validated and saved.
+    if let Some(path) = &library_arg {
+        let expanded = crate::local::expand(path).unwrap_or_else(|| PathBuf::from(path));
+        anyhow::ensure!(
+            expanded.is_dir(),
+            "папка «{}» не найдена — укажите существующую директорию\n\n{}",
+            path,
+            cli::USAGE,
+        );
+        config.library = Some(path.clone());
+        config.save()?;
+        eprintln!("yamusiq: локальная библиотека — {path}");
     }
 
     // One-shot actions run without the player and exit.
@@ -361,7 +381,8 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
     app.auto_download = config.auto_download.unwrap_or(false);
     app.library = library;
     app.cache = cache;
-    app.local_root = local::default_root();
+    app.local_setting = config.library.clone();
+    app.local_root = local::resolve(config.library.as_deref());
     app.conn = mode;
     if let Some(session) = session {
         app.restore(session);
@@ -465,6 +486,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
     updated.mode = Some(app.conn.id().into());
     updated.mode_manual = manual;
     updated.online_confirmed = online_ok;
+    updated.library = app.local_setting.clone();
     if updated != config {
         // Losing a preference is not worth failing the exit over.
         let _ = updated.save();

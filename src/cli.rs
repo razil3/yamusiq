@@ -33,10 +33,13 @@ pub const USAGE: &str = "yamusiq — Яндекс Музыка в термина
 
 Кэш прослушанного (запоминается):
   --cache-size 2GB                 предел кэша (1GB, 1.5GB, 512MB; по умолчанию 1GB)
+
+Локальная библиотека:
+  --library <путь>                 папка с музыкой (по умолчанию ~/Music)
 ";
 
 /// Flags yamusiq understands.
-pub const FLAGS: [&str; 15] = [
+pub const FLAGS: [&str; 16] = [
     "--login",
     "--logout",
     "--offline",
@@ -44,6 +47,7 @@ pub const FLAGS: [&str; 15] = [
     "--download-all",
     "--dont-download-all",
     "--cache-size",
+    "--library",
     "--download-fav",
     "--download-to-music",
     "--remove-all-downloaded",

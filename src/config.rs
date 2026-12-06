@@ -29,6 +29,9 @@ pub struct Config {
     /// Playback-cache budget in bytes (`--cache-size`); 1 GiB when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_size: Option<u64>,
+    /// Local music folder (`--library`, or chosen in the path dialog).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<String>,
 }
 
 fn is_false(value: &bool) -> bool { !*value }

@@ -28,6 +28,28 @@ pub fn default_root() -> Option<PathBuf> {
     ["Music", "Музыка"].into_iter().map(|name| home.join(name)).find(|dir| dir.is_dir())
 }
 
+/// Expands a user-typed path: a leading `~` becomes the home folder. `None`
+/// for an empty string.
+pub fn expand(input: &str) -> Option<PathBuf> {
+    let input = input.trim();
+    if input.is_empty() {
+        return None;
+    }
+    if input == "~" {
+        return std::env::var_os("HOME").map(PathBuf::from);
+    }
+    if let Some(rest) = input.strip_prefix("~/") {
+        return Some(std::env::var_os("HOME").map(PathBuf::from)?.join(rest));
+    }
+    Some(PathBuf::from(input))
+}
+
+/// The folder to browse: the configured path (`--library`, the dialog) first,
+/// then the platform defaults.
+pub fn resolve(configured: Option<&str>) -> Option<PathBuf> {
+    configured.and_then(expand).or_else(default_root)
+}
+
 /// Whether `path` has a recognised audio extension.
 pub fn is_audio(path: &Path) -> bool {
     path.extension()

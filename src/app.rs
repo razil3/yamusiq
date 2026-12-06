@@ -362,6 +362,12 @@ pub struct LinkDialog {
     pub loading: bool,
 }
 
+/// The `--library` path prompt: shown when no music folder was found.
+pub struct PathDialog {
+    pub input: String,
+    pub error: Option<String>,
+}
+
 struct LikesParent {
     entries: Vec<Entry>,
     selected: usize,
@@ -380,6 +386,8 @@ pub struct App {
     /// `Some` while the search prompt is open.
     pub query: Option<String>,
     pub link_dialog: Option<LinkDialog>,
+    /// The local-folder prompt, when no music folder was found.
+    pub path_dialog: Option<PathDialog>,
     likes_list: Option<likes::Cursor>,
     likes_queue: Option<likes::Cursor>,
     next_likes_id: u64,
@@ -439,6 +447,8 @@ pub struct App {
     pub cache: Library,
     /// The local music folder (`~/Music`, `--library`), if one was found.
     pub local_root: Option<PathBuf>,
+    /// The folder the user chose (flag or dialog), persisted in the config.
+    pub local_setting: Option<String>,
     /// The last scan of the local folder, for search and instant playback.
     pub local: Vec<Track>,
     /// Track awaiting a second `D` to delete its file, and when asked.
@@ -490,6 +500,7 @@ impl App {
             section: 0,
             query: None,
             link_dialog: None,
+            path_dialog: None,
             likes_list: None,
             likes_queue: None,
             next_likes_id: 1,
@@ -536,6 +547,7 @@ impl App {
             library: Library::disabled(),
             cache: Library::disabled(),
             local_root: None,
+            local_setting: None,
             local: Vec::new(),
             pending_remove: None,
             pending_resume: None,
@@ -644,7 +656,7 @@ impl App {
             return;
         }
         let code = match key.code {
-            KeyCode::Char(c) if self.query.is_none() && self.link_dialog.is_none() => KeyCode::Char(latin_key(c)),
+            KeyCode::Char(c) if self.query.is_none() && self.link_dialog.is_none() && self.path_dialog.is_none() => KeyCode::Char(latin_key(c)),
             other => other,
         };
         if key.modifiers.contains(KeyModifiers::CONTROL) && code == KeyCode::Char('c') {
@@ -657,6 +669,10 @@ impl App {
         }
         if self.link_dialog.is_some() {
             self.on_link_key(code);
+            return;
+        }
+        if self.path_dialog.is_some() {
+            self.on_path_key(code);
             return;
         }
         // ⌥⇧D: with "Option as Meta" it arrives as Alt+D; without, macOS
@@ -796,10 +812,61 @@ impl App {
         }
     }
 
+    /// The `--library` path prompt: validates and applies a chosen folder.
+    fn on_path_key(&mut self, code: KeyCode) {
+        if self.path_dialog.is_none() { return; }
+        match code {
+            KeyCode::Esc => {
+                self.path_dialog = None;
+                self.status = Status::NoLocalLibrary;
+            }
+            KeyCode::Backspace => {
+                if let Some(d) = self.path_dialog.as_mut() { d.input.pop(); d.error = None; }
+            }
+            KeyCode::Char(c) => {
+                if let Some(d) = self.path_dialog.as_mut() {
+                    d.input.push(c);
+                    d.error = None;
+                }
+            }
+            KeyCode::Enter => {
+                let input = self
+                    .path_dialog
+                    .as_ref()
+                    .map(|d| d.input.trim().to_string())
+                    .unwrap_or_default();
+                match crate::local::expand(&input) {
+                    Some(path) if path.is_dir() => {
+                        self.path_dialog = None;
+                        self.local_root = Some(path.clone());
+                        self.local_setting = Some(input);
+                        self.open_section(Section::Local);
+                    }
+                    _ => {
+                        let message = self.lang.t().path_invalid.to_string();
+                        if let Some(d) = self.path_dialog.as_mut() { d.error = Some(message); }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Opens the local-folder path prompt, pre-filled with the current value.
+    fn open_path_dialog(&mut self) {
+        let current = self
+            .local_root
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.path_dialog = Some(PathDialog { input: current, error: None });
+    }
+
     pub fn on_paste(&mut self, text: &str) {
-        if self.link_dialog.is_none() && self.query.is_none() { return; }
+        if self.link_dialog.is_none() && self.query.is_none() && self.path_dialog.is_none() { return; }
         for c in text.chars().filter(|c| !c.is_control()).take(2048) {
             if self.link_dialog.is_some() { self.on_link_key(KeyCode::Char(c)); }
+            else if self.path_dialog.is_some() { self.on_path_key(KeyCode::Char(c)); }
             else if let Some(query) = self.query.as_mut() { query.push(c); }
         }
     }
@@ -1092,9 +1159,9 @@ impl App {
             }
             // The local folder is scanned off-thread; opening never blocks.
             Section::Local => {
-                let Some(root) = self.local_root.clone() else {
+                let Some(root) = self.local_root.clone().filter(|r| r.is_dir()) else {
                     self.net.cancel_list();
-                    self.status = Status::NoLocalLibrary;
+                    self.open_path_dialog();
                     return;
                 };
                 Job::LocalScan { root }
@@ -4287,7 +4354,7 @@ mod tests {
         a.conn = Mode::Local;
         a.local_root = None;
         a.open_section(Section::Local);
-        assert_eq!(a.status, Status::NoLocalLibrary);
+        assert!(a.path_dialog.is_some(), "opens the path dialog when no folder exists");
         assert!(!a.net.is_busy());
     }
 

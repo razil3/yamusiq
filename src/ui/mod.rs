@@ -58,6 +58,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         draw_help(frame, area, app, p);
     }
     if app.link_dialog.is_some() { draw_link_dialog(frame, area, app, p); }
+    if app.path_dialog.is_some() { draw_path_dialog(frame, area, app, p); }
     if app.mode_dialog.is_some() { draw_mode_dialog(frame, area, app, p); }
 }
 
@@ -474,6 +475,26 @@ fn draw_link_dialog(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
         Line::from(""),
     ];
     if dialog.loading { lines.push(Line::from(Span::styled(t.buffering, Style::default().fg(p.muted)))); }
+    if let Some(error) = &dialog.error { lines.push(Line::from(Span::styled(error.clone(), Style::default().fg(p.text)))); }
+    frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }), inner);
+}
+
+fn draw_path_dialog(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
+    let Some(dialog) = &app.path_dialog else { return };
+    let t = app.lang.t();
+    let width = area.width.min(78);
+    let height = area.height.min(11);
+    let popup = Rect::new(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height);
+    frame.render_widget(Clear, popup);
+    let inner = framed_panel(frame, popup, t.path_title, t.path_hint, true, p);
+    let input_width = usize::from(inner.width.saturating_sub(2));
+    let input: String = dialog.input.chars().rev().take(input_width).collect::<Vec<_>>().into_iter().rev().collect();
+    let mut lines = vec![
+        Line::from(""),
+        Line::from(Span::styled(t.path_prompt, Style::default().fg(p.text))),
+        Line::from(Span::styled(format!("> {input}▏"), Style::default().fg(p.accent))),
+        Line::from(""),
+    ];
     if let Some(error) = &dialog.error { lines.push(Line::from(Span::styled(error.clone(), Style::default().fg(p.text)))); }
     frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }), inner);
 }
