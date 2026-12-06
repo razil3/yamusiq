@@ -34,7 +34,7 @@ Yandex Music on first launch.
 | System | Support | Dependencies |
 | --- | --- | --- |
 | macOS | 11.0+, Apple Silicon / Intel | FFmpeg via [Homebrew](https://brew.sh/) |
-| Linux | amd64 / arm64, glibc ≥ 2.36 — e.g. Debian 12+ / Ubuntu 24.04+ | FFmpeg, ALSA (`libasound2` / `libasound2t64`) and `xsel` (to copy links); apt, dnf or pacman |
+| Linux | amd64 / arm64, glibc ≥ 2.36 — e.g. Debian 12+ / Ubuntu 24.04+ | FFmpeg, ALSA (`libasound2` / `libasound2t64`) and `xsel` / `wl-clipboard` (to copy links); apt, dnf or pacman |
 
 <details>
 <summary>Install locations, updates and options</summary>
@@ -97,7 +97,7 @@ Command-line options:
 | `--remove-all-downloaded` | Delete everything saved, after a confirmation; add `--yes` for scripts |
 
 Playback requires `ffmpeg` in `PATH`; Linux also requires ALSA (see installation above).
-Copying track links (`u`) on Linux needs `xsel` (or `xclip`/`wl-copy`).
+Copying track links (`u`) on Linux needs `xsel` (X11) or `wl-clipboard` (Wayland, `wl-copy`).
 
 ### Signing in
 

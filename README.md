@@ -33,7 +33,7 @@ yamusiq
 | Система | Поддержка | Зависимости |
 | --- | --- | --- |
 | macOS | 11.0+, Apple Silicon / Intel | FFmpeg через [Homebrew](https://brew.sh/) |
-| Linux | amd64 / arm64, glibc ≥ 2.36 — например, Debian 12+ / Ubuntu 24.04+ | FFmpeg, ALSA (`libasound2` / `libasound2t64`) и `xsel` (для копирования ссылок); apt, dnf или pacman |
+| Linux | amd64 / arm64, glibc ≥ 2.36 — например, Debian 12+ / Ubuntu 24.04+ | FFmpeg, ALSA (`libasound2` / `libasound2t64`) и `xsel` / `wl-clipboard` (для копирования ссылок); apt, dnf или pacman |
 
 <details>
 <summary>Каталоги установки, обновление и параметры</summary>
@@ -96,7 +96,7 @@ yamusiq --help      # все ключи командной строки
 | `--remove-all-downloaded` | Удалить всё сохранённое после подтверждения; добавьте `--yes` для скриптов |
 
 Для воспроизведения нужен `ffmpeg` в `PATH`; на Linux — также ALSA (см. установку выше).
-Для копирования ссылок на треки (`u`) на Linux нужен `xsel` (либо `xclip` или `wl-copy`).
+Для копирования ссылок на треки (`u`) на Linux нужен `xsel` (X11) или `wl-clipboard` (Wayland, `wl-copy`).
 
 ### Вход
 

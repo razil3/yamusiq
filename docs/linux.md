@@ -2,7 +2,7 @@
 
 Supports amd64 (x86_64) and arm64 (aarch64). Requires glibc 2.36+
 (Debian 12+, Ubuntu 24.04+), FFmpeg and ALSA runtime libraries, plus `xsel`
-(or `xclip`/`wl-copy`) to copy track links.
+(X11) or `wl-clipboard` (Wayland) to copy track links.
 
 ## Dependencies
 
@@ -10,11 +10,11 @@ Debian 12:
 
 ```sh
 sudo apt-get update
-sudo apt-get install ffmpeg libasound2 xsel
+sudo apt-get install ffmpeg libasound2 xsel wl-clipboard
 ```
 
 Ubuntu 24.04+ / newer Debian releases: install `libasound2t64` instead.
-Fedora / Arch: the ALSA package is `alsa-lib`; install FFmpeg and `xsel` as well.
+Fedora / Arch: the ALSA package is `alsa-lib`; install FFmpeg, `xsel` and `wl-clipboard` as well.
 The launcher checks that FFmpeg runs and that the executable's shared
 libraries (including `libasound.so.2`) resolve before starting the player.
 No packages are installed automatically. The check also runs for --help
