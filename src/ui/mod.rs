@@ -495,6 +495,16 @@ fn draw_path_dialog(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
         Line::from(Span::styled(format!("> {input}▏"), Style::default().fg(p.accent))),
         Line::from(""),
     ];
+    // Show numbered suggestions.
+    for (i, suggestion) in dialog.suggestions.iter().enumerate() {
+        let num = i + 1;
+        let style = if dialog.selected_suggestion == Some(i) {
+            Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(p.muted)
+        };
+        lines.push(Line::from(Span::styled(format!("  {num}. {suggestion}"), style)));
+    }
     if let Some(error) = &dialog.error { lines.push(Line::from(Span::styled(error.clone(), Style::default().fg(p.text)))); }
     frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }), inner);
 }

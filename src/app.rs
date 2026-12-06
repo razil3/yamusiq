@@ -366,6 +366,10 @@ pub struct LinkDialog {
 pub struct PathDialog {
     pub input: String,
     pub error: Option<String>,
+    /// Pre-computed path suggestions (e.g. ~/Music, ~/Музыка).
+    pub suggestions: Vec<String>,
+    /// Index of the currently highlighted suggestion, or `None` for manual input.
+    pub selected_suggestion: Option<usize>,
 }
 
 struct LikesParent {
@@ -823,7 +827,38 @@ impl App {
             KeyCode::Backspace => {
                 if let Some(d) = self.path_dialog.as_mut() { d.input.pop(); d.error = None; }
             }
+            KeyCode::Tab => {
+                // Cycle suggestion selection: cycle through suggestions
+                if let Some(d) = self.path_dialog.as_mut() {
+                    if d.suggestions.is_empty() { return; }
+                    match d.selected_suggestion {
+                        Some(i) if i + 1 < d.suggestions.len() => d.selected_suggestion = Some(i + 1),
+                        _ => d.selected_suggestion = Some(0),
+                    }
+                    // Apply the selected suggestion to the input
+                    if let Some(i) = d.selected_suggestion {
+                        d.input = d.suggestions[i].clone();
+                        d.error = None;
+                    }
+                }
+            }
             KeyCode::Char(c) => {
+                // Number keys 1-9 select a suggestion directly
+                if let Some(d) = self.path_dialog.as_mut() {
+                    if d.suggestions.is_empty() {
+                        d.input.push(c);
+                        d.error = None;
+                        return;
+                    }
+                    let digit = c.to_digit(10).unwrap_or(0) as usize;
+                    if digit > 0 && digit <= d.suggestions.len() {
+                        d.input = d.suggestions[digit - 1].clone();
+                        d.selected_suggestion = Some(digit - 1);
+                        d.error = None;
+                        return;
+                    }
+                }
+                // Default: append character to input
                 if let Some(d) = self.path_dialog.as_mut() {
                     d.input.push(c);
                     d.error = None;
@@ -859,7 +894,13 @@ impl App {
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
-        self.path_dialog = Some(PathDialog { input: current, error: None });
+        let suggestions = crate::local::default_suggestions();
+        self.path_dialog = Some(PathDialog {
+            input: current,
+            error: None,
+            suggestions,
+            selected_suggestion: None,
+        });
     }
 
     pub fn on_paste(&mut self, text: &str) {

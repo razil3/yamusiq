@@ -50,6 +50,26 @@ pub fn resolve(configured: Option<&str>) -> Option<PathBuf> {
     configured.and_then(expand).or_else(default_root)
 }
 
+/// Pre-computed path suggestions offered in the path dialog.
+/// Includes the default candidates in a user-friendly order.
+pub fn default_suggestions() -> Vec<String> {
+    let mut suggestions = Vec::new();
+    // ~/Music first (most common on macOS/Windows/Linux).
+    suggestions.push("~/Music".to_string());
+    suggestions.push("~/Музыка".to_string());
+    // XDG_MUSIC_DIR if set (Linux).
+    if let Some(xdg) = std::env::var_os("XDG_MUSIC_DIR") {
+        let xdg_str = xdg.to_string_lossy().into_owned();
+        // Only add if it's an absolute path (not ~/something which is already covered).
+        if !xdg_str.starts_with('~') && !xdg_str.starts_with('/') {
+            suggestions.push(format!("~/{}", xdg_str));
+        } else {
+            suggestions.push(xdg_str);
+        }
+    }
+    suggestions
+}
+
 /// Whether `path` has a recognised audio extension.
 pub fn is_audio(path: &Path) -> bool {
     path.extension()
