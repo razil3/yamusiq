@@ -12,7 +12,7 @@ const MAX_BYTES: usize = 2 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 8;
 const FAILURE_TTL: Duration = Duration::from_secs(60);
 
-fn image_url(uri: &str) -> Option<String> {
+pub(super) fn image_url(uri: &str) -> Option<String> {
     if uri.len() > 2048 || uri.chars().any(char::is_control) {
         return None;
     }

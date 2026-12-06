@@ -9,6 +9,10 @@ mod artwork;
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::Controls;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::Controls;
 
 // Only the macOS backend produces these commands; Linux currently polls a stub.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -74,6 +78,46 @@ impl Snapshot {
     }
 }
 
+/// MPRIS mapping helpers shared with the Linux backend and unit-tested here.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn mpris_status(state: State) -> &'static str {
+    match state {
+        State::Stopped => "Stopped",
+        State::Paused => "Paused",
+        State::Playing => "Playing",
+    }
+}
+
+/// MPRIS `mpris:trackid` must be a D-Bus object path, so the numeric track ID is
+/// sanitised into a single path element.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn mpris_track_path(id: &str) -> String {
+    let mut element: String = id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+        .collect();
+    if element.is_empty() { element.push('0'); }
+    format!("/org/mpris/MediaPlayer2/Track/{element}")
+}
+
+/// Apply an MPRIS seek offset (microseconds, possibly negative) to a position.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn mpris_shift(position: Duration, offset: i64) -> Duration {
+    Duration::from_micros((position.as_micros() as i64 + offset).max(0) as u64)
+}
+
+/// The MPRIS capability properties derived from a snapshot.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn mpris_capabilities(snapshot: &Snapshot) -> [(&'static str, bool); 5] {
+    [
+        ("CanGoNext", snapshot.can_navigate),
+        ("CanGoPrevious", snapshot.can_navigate),
+        ("CanPlay", snapshot.can_play),
+        ("CanPause", snapshot.track.is_some()),
+        ("CanSeek", snapshot.can_seek),
+    ]
+}
+
 /// Publish state changes/seeks immediately, but do not flood the framework
 /// with wall-clock progress every TUI frame. macOS extrapolates at playbackRate.
 #[cfg(any(target_os = "macos", test))]
@@ -101,11 +145,11 @@ impl Publication {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub struct Controls {
     cover: PreviewLoader,
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 impl Controls {
     pub fn new() -> Self {
         Self { cover: PreviewLoader::default() }
@@ -188,12 +232,12 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     #[test]
     fn linux_playing_track_fetches_and_publishes_a_real_cover() {
-        let mut controls = Controls {
-            cover: fixture_loader(include_bytes!("../assets/macos/AppIcon.png").to_vec()),
-        };
+        let mut controls = Controls::with_cover(
+            fixture_loader(include_bytes!("../assets/macos/AppIcon.png").to_vec()),
+        );
         let mut state = snapshot();
         state.track.as_mut().unwrap().cover_uri = Some("avatars.yandex.net/get-music-content/track/%%".into());
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -280,5 +324,35 @@ mod tests {
         assert!(!s.accepts(Command::Next));
         s.can_play = false;
         assert!(!s.accepts(Command::Toggle));
+    }
+
+    #[test]
+    fn mpris_track_paths_are_valid_object_paths() {
+        assert_eq!(mpris_track_path("123"), "/org/mpris/MediaPlayer2/Track/123");
+        assert_eq!(mpris_track_path("123:456"), "/org/mpris/MediaPlayer2/Track/123_456");
+        assert_eq!(mpris_track_path(""), "/org/mpris/MediaPlayer2/Track/0");
+        let element = mpris_track_path("a/b c").rsplit('/').next().unwrap().to_string();
+        assert!(element.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'), "{element}");
+    }
+
+    #[test]
+    fn mpris_shift_clamps_negative_offsets() {
+        assert_eq!(mpris_shift(Duration::from_secs(10), 5_000_000), Duration::from_secs(15));
+        assert_eq!(mpris_shift(Duration::from_secs(10), -5_000_000), Duration::from_secs(5));
+        assert_eq!(mpris_shift(Duration::from_secs(1), -5_000_000), Duration::ZERO);
+    }
+
+    #[test]
+    fn mpris_status_and_capabilities_track_the_snapshot() {
+        assert_eq!(mpris_status(State::Playing), "Playing");
+        assert_eq!(mpris_status(State::Paused), "Paused");
+        assert_eq!(mpris_status(State::Stopped), "Stopped");
+        assert!(mpris_capabilities(&snapshot()).iter().all(|(_, on)| *on));
+        let mut stopped = snapshot();
+        stopped.track = None;
+        stopped.can_navigate = false;
+        let caps = mpris_capabilities(&stopped);
+        assert!(caps.contains(&("CanGoNext", false)));
+        assert!(caps.contains(&("CanPause", false)));
     }
 }

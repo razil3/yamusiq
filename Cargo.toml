@@ -1,6 +1,6 @@
 [package]
 name = "yamusiq"
-version = "1.3.0"
+version = "1.3.1"
 edition = "2024"
 description = "Keyboard-first Yandex Music client for the terminal: TUI player, lossless streaming, local library"
 license = "MIT"
@@ -34,6 +34,10 @@ objc2 = "0.6.3"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSResponder", "NSRunningApplication", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSColor", "NSColorSpace", "objc2-core-foundation"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDate", "NSDictionary", "NSObjCRuntime", "NSRunLoop", "NSString", "NSValue", "NSData", "NSGeometry"] }
 objc2-media-player = { version = "0.3.2", default-features = false, features = ["std", "block2", "MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent", "objc2-app-kit", "objc2-core-foundation"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# MPRIS backend (org.mpris.MediaPlayer2) for Linux system media controls.
+zbus = "5"
 
 [profile.release]
 lto = "thin"
