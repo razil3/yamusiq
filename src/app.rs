@@ -249,10 +249,10 @@ impl Status {
 /// A connectivity action requested from the mode dialog. `main` owns the
 /// sign-in and connection logic, so it performs the request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ModeRequest { Online, Offline, Login }
+pub enum ModeRequest { Online, Offline, Local, Login }
 
-/// Rows in the mode dialog: go online, go offline, sign in, close.
-pub const MODE_ACTIONS: usize = 4;
+/// Rows in the mode dialog: go online, go offline, local-only, sign in, close.
+pub const MODE_ACTIONS: usize = 5;
 
 /// The `m` modal: switch modes, check the connection and sign in.
 #[derive(Debug)]
@@ -1161,7 +1161,8 @@ impl App {
             KeyCode::Enter if !probing => match selected {
                 0 => self.pending_mode = Some(ModeRequest::Online),
                 1 => self.pending_mode = Some(ModeRequest::Offline),
-                2 => self.pending_mode = Some(ModeRequest::Login),
+                2 => self.pending_mode = Some(ModeRequest::Local),
+                3 => self.pending_mode = Some(ModeRequest::Login),
                 _ => self.mode_dialog = None,
             },
             _ => {}

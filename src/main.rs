@@ -422,6 +422,11 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
                     manual = true;
                     online_ok = false;
                 }
+                ModeRequest::Local => {
+                    app.apply_mode(Mode::Local, Box::new(LocalService::new()));
+                    manual = true;
+                    online_ok = false;
+                }
                 ModeRequest::Online => match config::token() {
                     Some(token) => {
                         app.mode_probing(true);
