@@ -165,4 +165,29 @@ mod tests {
         assert_eq!(clone.name(), "YANDEX");
         assert!(clone.likes().is_err());
     }
+
+    #[test]
+    fn local_service_reports_no_network_and_keeps_its_name() {
+        let mut service = LocalService::new();
+        assert_eq!(service.name(), "LOCAL");
+        assert!(service.search("anything").is_err());
+        assert!(service.playlists().is_err());
+        assert!(service.playlist_tracks("1").is_err());
+        assert!(service.my_wave().is_err());
+        assert!(service.likes().is_err());
+        assert!(service.cached().is_err());
+        assert!(service.lyrics("1").is_err());
+        assert!(service.stream("1", Quality::High).is_err());
+        assert!(service.track("1").is_err());
+        assert!(service.home_playlists().is_err());
+        assert!(service.set_liked("1", true).is_err());
+    }
+
+    #[test]
+    fn cloned_local_service_still_works() {
+        let service = LocalService::new();
+        let clone = service.clone_boxed();
+        assert_eq!(clone.name(), "LOCAL");
+        assert!(clone.likes().is_err());
+    }
 }
