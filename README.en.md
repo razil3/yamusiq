@@ -15,6 +15,14 @@ Keyboard-first Yandex Music terminal client for macOS (Apple Silicon / Intel) an
 
 ## Quick install
 
+With [Homebrew](https://github.com/razil3/homebrew-tap) on macOS and Linux (built from source):
+
+```sh
+brew install razil3/tap/yamusiq
+```
+
+Or install a prebuilt release:
+
 **One command for macOS and Linux:**
 
 ```sh

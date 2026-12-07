@@ -4,6 +4,20 @@
 
 ## Установка и обновление
 
+### Homebrew
+
+```sh
+brew install razil3/tap/yamusiq
+```
+
+[Свой tap](https://github.com/razil3/homebrew-tap) собирает исходники с crates.io и проверяет SHA-256. Rust, FFmpeg и необходимые зависимости устанавливаются через Homebrew; первая сборка может занять несколько минут. Это консольная установка без macOS-bundle `.app`.
+
+Обновление: `brew update && brew upgrade razil3/tap/yamusiq`.
+
+Если раньше устанавливали готовую сборку, проверьте `command -v yamusiq`: старая команда в `~/.local/bin` может стоять выше Homebrew в `PATH`. Явный запуск Homebrew-версии: `"$(brew --prefix)/bin/yamusiq"`. Старые установки автоматически не удаляются.
+
+### Готовые сборки
+
 - **macOS:** приложение — `~/Applications/yamusiq.app`. Сохраняйте bundle целиком.
   Двойной клик открывает плеер в Terminal; отдельной иконки в Dock нет.
   Подпись локальная (ad-hoc), без нотариализации Apple.

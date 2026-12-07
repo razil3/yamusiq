@@ -24,6 +24,14 @@
 
 ## Установка
 
+Через [Homebrew](https://github.com/razil3/homebrew-tap) на macOS и Linux (сборка из исходников):
+
+```sh
+brew install razil3/tap/yamusiq
+```
+
+Или готовая сборка без компиляции:
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | sh
 yamusiq
