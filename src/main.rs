@@ -375,12 +375,13 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
     let Startup { service, player, library, cache, cache_dir, problem, mode, session, ask } = startup;
     let config = Config::load();
     let lang = config.resolve();
+    let theme = config.theme();
     let offline_backend = session
         .as_ref()
         .map(|s| s.backend.clone())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "YANDEX".to_string());
-    let mut app = App::new(service, player, lang);
+    let mut app = App::new(service, player, lang, theme);
     app.quality_pref = config.quality();
     app.auto_download = config.auto_download.unwrap_or(false);
     app.library = library;

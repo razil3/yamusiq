@@ -18,7 +18,7 @@ use ratatui::{
     Frame,
 };
 
-use crate::app::{App, Entry, Focus, Palette, Section, PALETTE};
+use crate::app::{App, Entry, Focus, Palette, Section};
 use crate::i18n::{fill, Lang};
 use crate::model::format_time;
 use crate::player::PlayerState;
@@ -26,7 +26,7 @@ use crate::player::PlayerState;
 use parts::quiet;
 
 pub fn draw(frame: &mut Frame, app: &App) {
-    let p = &PALETTE;
+    let p = &app.theme.palette();
     let area = frame.area();
     frame.render_widget(Block::default().style(Style::default().bg(p.bg).fg(p.text)), area);
 
@@ -407,8 +407,9 @@ fn footer_right(app: &App, p: &Palette) -> Line<'static> {
 }
 
 fn footer_height(app: &App, width: u16) -> u16 {
-    let needed = hint_line(app.lang.t().hint_footer, &PALETTE).width()
-        + text_width(app.lang.t().hint_playback) + footer_right(app, &PALETTE).width() + 6;
+    let p = &app.theme.palette();
+    let needed = hint_line(app.lang.t().hint_footer, p).width()
+        + text_width(app.lang.t().hint_playback) + footer_right(app, p).width() + 6;
     if app.sync.is_some() || needed > usize::from(width) { 2 } else { 1 }
 }
 
@@ -627,13 +628,13 @@ mod tests {
     use ratatui::{backend::TestBackend, Terminal};
 
     use super::draw;
-    use crate::app::{App, PALETTE};
+    use crate::app::{App, PALETTE, Theme};
     use crate::i18n::Lang;
     use crate::player::SimPlayer;
     use crate::testing::FakeService;
 
     fn app() -> App {
-        App::new(Box::new(FakeService::default()), Box::new(SimPlayer::default()), Lang::Ru)
+        App::new(Box::new(FakeService::default()), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite)
     }
 
     fn term(app: &App, w: u16, h: u16) -> Terminal<TestBackend> {
@@ -670,7 +671,7 @@ mod tests {
     fn loading_stream_renders_buffering_and_keeps_keyboard_working() {
         let fake = FakeService::parked();
         let gate = fake.gate();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('w'));
         gate.hold();
         press(&mut a, KeyCode::Enter);
@@ -724,7 +725,7 @@ mod tests {
     #[test]
     fn favourites_title_distinguishes_loaded_rows_from_the_total() {
         let fake = FakeService::default().with_liked_tracks(350);
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('l'));
         for lang in [Lang::Ru, Lang::En] {
             a.lang = lang;

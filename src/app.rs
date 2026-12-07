@@ -17,6 +17,37 @@ use crate::likes;
 use crate::mode::Mode;
 use crate::service::MusicService;
 
+/// Named color themes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Theme {
+    #[default]
+    Graphite,
+}
+
+impl Theme {
+    /// Resolve a theme name from the config.
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "graphite" => Some(Self::Graphite),
+            _ => None,
+        }
+    }
+
+    /// Stable identifier for the config.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Graphite => "graphite",
+        }
+    }
+
+    /// Resolve the palette for this theme.
+    pub fn palette(self) -> Palette {
+        match self {
+            Self::Graphite => PALETTE,
+        }
+    }
+}
+
 /// The one palette: graphite field, light-grey copy, thin dim line-work and
 /// warm white reserved for whatever is live.
 pub struct Palette {
@@ -381,6 +412,7 @@ struct LikesParent {
 pub struct App {
     pub should_quit: bool,
     pub lang: Lang,
+    pub theme: Theme,
     pub mode: PlaybackMode,
     pub volume: u8,
     pub visualizer: bool,
@@ -491,13 +523,14 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(service: Box<dyn MusicService>, mut player: Box<dyn Player>, lang: Lang) -> Self {
+    pub fn new(service: Box<dyn MusicService>, mut player: Box<dyn Player>, lang: Lang, theme: Theme) -> Self {
         let volume = 70;
         player.set_volume(volume);
         let net = Worker::spawn(service.clone_boxed());
         Self {
             should_quit: false,
             lang,
+            theme,
             mode: PlaybackMode::All,
             volume,
             visualizer: true,
@@ -2455,7 +2488,7 @@ mod tests {
     use crate::testing::FakeService;
 
     fn app() -> App {
-        App::new(Box::new(FakeService::default()), Box::new(SimPlayer::default()), Lang::Ru)
+        App::new(Box::new(FakeService::default()), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite)
     }
 
     fn press(app: &mut App, code: KeyCode) {
@@ -2492,7 +2525,7 @@ mod tests {
         let fake = FakeService::parked();
         let gate = fake.gate();
         gate.hold();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
 
         let started = std::time::Instant::now();
         press(&mut a, KeyCode::Char('w'));
@@ -2520,7 +2553,7 @@ mod tests {
         let fake = FakeService::parked();
         let gate = fake.gate();
         gate.hold();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
 
         press(&mut a, KeyCode::Char('w')); // wave: queued first
         press(&mut a, KeyCode::Char('l')); // likes: what the user actually wants
@@ -2647,7 +2680,7 @@ mod tests {
         let fake = FakeService::parked();
         let gate = fake.gate();
         gate.hold();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         a.open_section(Section::Home);
         assert!(a.home.loading);
         press(&mut a, KeyCode::Right);
@@ -2668,7 +2701,7 @@ mod tests {
         let fake = FakeService::default();
         let failed = fake.home_fail.clone();
         failed.store(true, std::sync::atomic::Ordering::SeqCst);
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         a.open_section(Section::Home);
         settle(&mut a);
         assert!(a.home.failed && !a.home.loading);
@@ -2687,7 +2720,7 @@ mod tests {
         let fake = FakeService::parked();
         let gate = fake.gate();
         gate.hold();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press(&mut a, KeyCode::Char('w'));
         a.open_section(Section::Home);
         gate.release();
@@ -2701,7 +2734,7 @@ mod tests {
     fn navigating_during_stream_loading_does_not_discard_the_stream() {
         let fake = FakeService::parked();
         let gate = fake.gate();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('w'));
         gate.hold();
         press(&mut a, KeyCode::Enter);
@@ -2722,7 +2755,7 @@ mod tests {
     fn favourites_load_hundreds_at_rows_90_190_290_without_cursor_reset() {
         let fake = FakeService::default().with_liked_tracks(350);
         let log = fake.likes_log.clone();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('l'));
         assert_eq!(a.entries.len(), 100);
         assert_eq!(log.lock().unwrap().offsets, [0]);
@@ -2748,7 +2781,7 @@ mod tests {
     fn playback_prefetches_favourites_without_moving_selection() {
         let fake = FakeService::default().with_liked_tracks(350);
         let log = fake.likes_log.clone();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('l'));
         press_wait(&mut a, KeyCode::Enter);
         a.play_at(Some(88));
@@ -2770,7 +2803,7 @@ mod tests {
             let gate = crate::testing::Park::default();
             gate.hold();
             log.lock().unwrap().next_gate = Some(gate.clone());
-            let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+            let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
             press_wait(&mut a, KeyCode::Char('l'));
             press_wait(&mut a, KeyCode::Enter);
             a.mode = mode;
@@ -2807,7 +2840,7 @@ mod tests {
                 log.empty_at.insert(100);
                 log.next_gate = Some(gate.clone());
             }
-            let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+            let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
             press_wait(&mut a, KeyCode::Char('l'));
             press_wait(&mut a, KeyCode::Enter);
             a.mode = mode;
@@ -2827,7 +2860,7 @@ mod tests {
     #[test]
     fn favourites_paging_continues_while_browsing_another_section() {
         let fake = FakeService::default().with_liked_tracks(350);
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('l'));
         press_wait(&mut a, KeyCode::Enter);
         press_wait(&mut a, KeyCode::Char('p'));
@@ -2851,14 +2884,14 @@ mod tests {
     #[test]
     fn paged_favourites_restore_cursor_queue_and_playback_position() {
         let fake = FakeService::default().with_liked_tracks(350);
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('l'));
         press_wait(&mut a, KeyCode::Enter);
         a.player.seek(Duration::from_secs(42));
         a.selected = 3;
         let fake = FakeService::default().with_liked_tracks(350);
         let log = fake.likes_log.clone();
-        let mut b = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut b = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         b.restore(serde_json::from_str(&serde_json::to_string(&a.snapshot()).unwrap()).unwrap());
         settle(&mut b);
         assert!(log.lock().unwrap().offsets.is_empty(), "restored pages are not reloaded eagerly");
@@ -2880,7 +2913,7 @@ mod tests {
         let fake = FakeService::default().with_liked_tracks(350);
         let log = fake.likes_log.clone();
         log.lock().unwrap().fail_next = true;
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('l'));
         a.selected = 88;
         press_wait(&mut a, KeyCode::Down);
@@ -2903,7 +2936,7 @@ mod tests {
         let fake = FakeService::default().with_liked_tracks(350);
         let log = fake.likes_log.clone();
         log.lock().unwrap().empty_at.insert(100);
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('l'));
         a.selected = 88;
         press_wait(&mut a, KeyCode::Down);
@@ -2916,7 +2949,7 @@ mod tests {
     #[test]
     fn like_edits_survive_pagination_and_only_reopening_removes_the_row() {
         let fake = FakeService::default().with_liked_tracks(350);
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('l'));
         press_wait(&mut a, KeyCode::Char('L'));
         assert!(!a.selected_track().unwrap().liked);
@@ -2937,7 +2970,7 @@ mod tests {
     fn unliking_keeps_favourites_rows_until_explicitly_reopened() {
         let fake = FakeService::parked();
         let gate = fake.gate();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('l'));
         press_wait(&mut a, KeyCode::Enter);
         press(&mut a, KeyCode::Down);
@@ -2974,7 +3007,7 @@ mod tests {
     fn an_inflight_favourites_snapshot_cannot_replace_an_optimistic_unlike() {
         let fake = FakeService::parked();
         let gate = fake.gate();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('l'));
         press(&mut a, KeyCode::Down);
         let rows = a.entries.len();
@@ -2993,7 +3026,7 @@ mod tests {
     fn failed_unlike_restores_the_heart_without_reloading_favourites() {
         let fake = FakeService::parked().reject_likes();
         let gate = fake.gate();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('l'));
         press(&mut a, KeyCode::Down);
         let rows = a.entries.len();
@@ -3010,7 +3043,7 @@ mod tests {
     fn a_failed_like_rolls_back_even_when_a_list_is_requested() {
         let fake = FakeService::parked().reject_likes();
         let gate = fake.gate();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('w'));
         press_wait(&mut a, KeyCode::Enter);
         let id = a.current_track().unwrap().id.clone();
@@ -3043,7 +3076,7 @@ mod tests {
         let fake = FakeService::parked();
         let gate = fake.gate();
         gate.hold();
-        let mut b = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut b = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         b.restore(saved);
         press(&mut b, KeyCode::Char(' '));
         assert_eq!(b.current_track().unwrap().id, id, "Space must not play the old selected row");
@@ -3065,7 +3098,7 @@ mod tests {
         let fake = FakeService::parked();
         let gate = fake.gate();
         gate.hold();
-        let mut b = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut b = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         b.restore(saved);
         press(&mut b, KeyCode::Char(' '));
         press(&mut b, KeyCode::Char(' '));
@@ -3116,7 +3149,7 @@ mod tests {
             log.initial_size = Some(5);
             log.next_gate = Some(gate.clone());
         }
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('l'));
         press(&mut a, KeyCode::Char('W'));
         let deadline = Instant::now() + Duration::from_millis(500);
@@ -3140,7 +3173,7 @@ mod tests {
             let fake = FakeService::default();
             let log = fake.radio.clone();
             log.lock().unwrap().initial_size = Some(5);
-            let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+            let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
             if track_based {
                 press_wait(&mut a, KeyCode::Char('l'));
                 press_wait(&mut a, KeyCode::Char('W'));
@@ -3186,7 +3219,7 @@ mod tests {
             log.initial_size = Some(5);
             log.repeat_next = true;
         }
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('w'));
         assert_eq!(a.entries.len(), 5, "show the real available tracks, not repeated rows");
         assert_eq!(log.lock().unwrap().requests.len(), 3, "stop after two unchanged responses");
@@ -3202,7 +3235,7 @@ mod tests {
     fn pending_radio_list_pagination_is_not_duplicated_and_cannot_reopen_home() {
         let fake = FakeService::parked();
         let gate = fake.gate();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('w'));
         a.selected = a.entries.len() - 3;
         gate.hold();
@@ -3228,7 +3261,7 @@ mod tests {
     fn radio_prefetches_keeps_advancing_and_uses_original_batch_ids() {
         let fake = FakeService::default();
         let log = fake.radio.clone();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('w'));
         press_wait(&mut a, KeyCode::Enter);
         let first_len = a.queue.len();
@@ -3249,7 +3282,7 @@ mod tests {
     fn natural_radio_completion_reports_finished_and_not_skip() {
         let fake = FakeService::default();
         let log = fake.radio.clone();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('w'));
         press_wait(&mut a, KeyCode::Enter);
         let id = a.current_track().unwrap().id.clone();
@@ -3283,7 +3316,7 @@ mod tests {
         let fake = FakeService::default();
         let log = fake.radio.clone();
         log.lock().unwrap().empty_next = true;
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('w'));
         press_wait(&mut a, KeyCode::Enter);
         let last = a.queue.len() - 1;
@@ -3310,7 +3343,7 @@ mod tests {
         let fake = FakeService::parked();
         let liked = fake.likes().unwrap();
         let gate = fake.gate();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('w'));
         press_wait(&mut a, KeyCode::Enter);
         let generation = a.radio_generation;
@@ -3335,7 +3368,7 @@ mod tests {
         let fake = FakeService::default();
         let log = fake.radio.clone();
         log.lock().unwrap().fail_next = true;
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('w'));
         press_wait(&mut a, KeyCode::Enter);
         let n = a.queue.len();
@@ -3358,7 +3391,7 @@ mod tests {
     fn radio_listening_time_excludes_seek_and_pause() {
         let fake = FakeService::default();
         let log = fake.radio.clone();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('w'));
         press_wait(&mut a, KeyCode::Enter);
         a.radio_since = Some(Instant::now() - Duration::from_secs(3));
@@ -3379,7 +3412,7 @@ mod tests {
     fn track_wave_uses_the_selection_and_starts_playing() {
         let fake = FakeService::default();
         let log = fake.radio.clone();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('l'));
         press_wait(&mut a, KeyCode::Enter);
         press(&mut a, KeyCode::Down);
@@ -3416,7 +3449,7 @@ mod tests {
     fn cancelled_track_lookup_cannot_start_playback() {
         let fake = FakeService::parked();
         let gate = fake.gate();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En, Theme::Graphite);
         gate.hold();
         press(&mut a, KeyCode::Char('O'));
         a.on_paste("2");
@@ -3432,7 +3465,7 @@ mod tests {
     fn a_new_shared_link_supersedes_a_cancelled_lookup() {
         let fake = FakeService::parked();
         let gate = fake.gate();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::En, Theme::Graphite);
         gate.hold();
         press(&mut a, KeyCode::Char('O'));
         a.on_paste("2");
@@ -3455,7 +3488,7 @@ mod tests {
         press_wait(&mut a, KeyCode::Enter);
         let fake = FakeService::default();
         let log = fake.radio.clone();
-        let mut b = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut b = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         b.restore(serde_json::from_str(&serde_json::to_string(&a.snapshot()).unwrap()).unwrap());
         settle(&mut b);
         assert_eq!(b.radio, a.radio);
@@ -3511,7 +3544,7 @@ mod tests {
     fn shift_left_returns_to_the_selected_playlist_without_stopping() {
         let fake = FakeService::parked();
         let gate = fake.gate();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('p'));
         assert!(a.entries.len() > 1);
         press(&mut a, KeyCode::Down);
@@ -3817,7 +3850,7 @@ mod tests {
         for play in [false, true] {
             let fake = FakeService::parked();
             let gate = fake.gate();
-            let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+            let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
             press_wait(&mut a, KeyCode::Char('l'));
             gate.hold();
             press(&mut a, KeyCode::Enter);
@@ -3849,7 +3882,7 @@ mod tests {
             let fake = FakeService::parked();
             let gate = fake.gate();
             gate.hold();
-            let mut b = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+            let mut b = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
             b.restore(a.snapshot());
             b.on_media_command(Command::Play);
             b.on_media_command(Command::Play);
@@ -3902,7 +3935,7 @@ mod tests {
         let gate = crate::testing::Park::default();
         gate.hold();
         fake.likes_log.lock().unwrap().next_gate = Some(gate.clone());
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('l'));
         press_wait(&mut a, KeyCode::Enter);
         a.play_at(Some(99));
@@ -3953,7 +3986,7 @@ mod tests {
     fn artist_back_cancels_an_unfinished_request() {
         let fake = FakeService::parked();
         let gate = fake.gate();
-        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press_wait(&mut a, KeyCode::Char('l'));
         press(&mut a, KeyCode::Down);
         let parent = a.entries.clone();

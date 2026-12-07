@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n::Lang;
 use crate::model::Quality;
+use crate::app::Theme;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
@@ -20,6 +21,9 @@ pub struct Config {
     /// Last connectivity mode: "online", "offline" or "local".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// Color theme: "graphite" (default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
     /// The mode was changed by hand at least once.
     #[serde(default, skip_serializing_if = "is_false")]
     pub mode_manual: bool,
@@ -74,6 +78,13 @@ impl Config {
 
     pub fn quality(&self) -> Quality {
         self.quality.as_deref().and_then(Quality::from_id).unwrap_or_default()
+    }
+
+    /// Resolve the theme from the stored string; defaults to Graphite.
+    pub fn theme(&self) -> Theme {
+        self.theme.as_deref()
+            .and_then(Theme::from_id)
+            .unwrap_or_default()
     }
 
 }
