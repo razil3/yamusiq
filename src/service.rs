@@ -32,6 +32,12 @@ pub trait MusicService: Send {
     fn playlists(&self) -> Result<Vec<Playlist>>;
     fn home_playlists(&self) -> Result<Vec<crate::home::Recommendation>> { Ok(Vec::new()) }
     fn playlist_tracks(&self, playlist_id: &str) -> Result<Vec<Track>>;
+    /// Create a new playlist with the given title. Returns the created playlist.
+    fn playlist_create(&mut self, title: &str) -> Result<Playlist>;
+    /// Remove a track from a playlist.
+    fn playlist_remove_track(&mut self, playlist_id: &str, track_id: &str) -> Result<()>;
+    /// Remove an entire playlist.
+    fn playlist_delete(&mut self, playlist_id: &str) -> Result<()>;
     fn my_wave(&self) -> Result<Vec<Track>>;
     fn radio_batch(&self, station: &str, _queue: Option<&str>) -> Result<crate::radio::Batch> {
         Ok(crate::radio::Batch { station: station.into(), batch_id: String::new(), tracks: self.my_wave()? })

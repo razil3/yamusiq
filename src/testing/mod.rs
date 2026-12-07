@@ -207,6 +207,33 @@ impl MusicService for FakeService {
             .collect())
     }
 
+    fn playlist_create(&mut self, title: &str) -> Result<Playlist> {
+        self.park.pass(GATE_TIMEOUT);
+        let id = format!("fake:{}", self.playlists.len() + 1);
+        let playlist = Playlist {
+            id: id.clone(),
+            title: title.to_string(),
+            track_count: 0,
+        };
+        self.playlists.push((playlist.clone(), Vec::new()));
+        Ok(playlist)
+    }
+
+    fn playlist_remove_track(&mut self, playlist_id: &str, track_id: &str) -> Result<()> {
+        self.park.pass(GATE_TIMEOUT);
+        let Some((_, ids)) = self.playlists.iter_mut().find(|(p, _)| p.id == playlist_id) else {
+            bail!("unknown playlist {playlist_id}");
+        };
+        ids.retain(|id| id != track_id);
+        Ok(())
+    }
+
+    fn playlist_delete(&mut self, playlist_id: &str) -> Result<()> {
+        self.park.pass(GATE_TIMEOUT);
+        self.playlists.retain(|(p, _)| p.id != playlist_id);
+        Ok(())
+    }
+
     fn my_wave(&self) -> Result<Vec<Track>> {
         self.park.pass(GATE_TIMEOUT);
         // Deterministic "recommendation": everything not yet liked, then liked.

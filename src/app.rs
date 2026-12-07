@@ -223,6 +223,16 @@ pub enum Status {
     NoLocalLibrary,
     /// The local folder is browsed read-only; tracks cannot be saved or liked.
     LocalReadOnly,
+    /// A playlist was created with the given title.
+    PlaylistCreated(String),
+    /// A track was removed from a playlist.
+    PlaylistTrackRemoved,
+    /// Confirming playlist deletion: second D to proceed.
+    PlaylistConfirmDelete(String),
+    /// Failed to remove a track from a playlist.
+    PlaylistRemoveFailed(String),
+    /// Failed to delete a playlist.
+    PlaylistDeleteFailed(String),
 }
 
 impl Status {
@@ -273,6 +283,11 @@ impl Status {
             Self::UnavailableOffline => t.st_unavailable_offline.into(),
             Self::NoLocalLibrary => t.st_no_local_library.into(),
             Self::LocalReadOnly => t.st_local_read_only.into(),
+            Self::PlaylistCreated(title) => fill(t.st_playlist_created, &[title]),
+            Self::PlaylistTrackRemoved => t.st_playlist_track_removed.into(),
+            Self::PlaylistConfirmDelete(title) => fill(t.st_playlist_confirm_delete, &[title]),
+            Self::PlaylistRemoveFailed(e) => fill(t.st_playlist_remove_failed, &[e]),
+            Self::PlaylistDeleteFailed(e) => fill(t.st_playlist_delete_failed, &[e]),
         }
     }
 }
@@ -344,7 +359,10 @@ fn job_kind(job: &Job) -> ListKind {
         | Job::Like { .. }
         | Job::SaveStream { .. }
         | Job::QualityStream { .. }
-        | Job::SyncStream { .. } => ListKind::Overview,
+        | Job::SyncStream { .. }
+        | Job::PlaylistCreate { .. }
+        | Job::PlaylistRemoveTrack { .. }
+        | Job::PlaylistDelete { .. } => ListKind::Overview,
     }
 }
 
@@ -403,6 +421,12 @@ pub struct PathDialog {
     pub selected_suggestion: Option<usize>,
 }
 
+/// Dialog for creating a new playlist.
+pub struct PlaylistDialog {
+    pub input: String,
+    pub error: Option<String>,
+}
+
 struct LikesParent {
     entries: Vec<Entry>,
     selected: usize,
@@ -424,6 +448,8 @@ pub struct App {
     /// Search type filter, cycled with `t` during search.
     pub search_type: SearchType,
     pub link_dialog: Option<LinkDialog>,
+    /// The playlist creation dialog.
+    pub playlist_dialog: Option<PlaylistDialog>,
     /// The local-folder prompt, when no music folder was found.
     pub path_dialog: Option<PathDialog>,
     likes_list: Option<likes::Cursor>,
@@ -540,6 +566,7 @@ impl App {
             query: None,
             search_type: SearchType::Tracks,
             link_dialog: None,
+            playlist_dialog: None,
             path_dialog: None,
             likes_list: None,
             likes_queue: None,
@@ -715,6 +742,10 @@ impl App {
             self.on_path_key(code);
             return;
         }
+        if self.playlist_dialog.is_some() {
+            self.on_playlist_key(code);
+            return;
+        }
         // ⌥⇧D: with "Option as Meta" it arrives as Alt+D; without, macOS
         // turns Option+Shift+D into 'Î' (US layout).
         let alt_d = key.modifiers.contains(KeyModifiers::ALT) && matches!(code, KeyCode::Char('D' | 'd'));
@@ -738,6 +769,9 @@ impl App {
             KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
             KeyCode::Char('+') | KeyCode::Char('=') => self.change_volume(5),
             KeyCode::Char('-') => self.change_volume(-5),
+            KeyCode::Char('c') if self.list == ListKind::Playlists && self.playlist_dialog.is_none() => {
+                self.playlist_dialog = Some(PlaylistDialog { input: String::new(), error: None });
+            }
             KeyCode::Char('c') => {
                 let mode = match self.mode {
                     PlaybackMode::All | PlaybackMode::Random => PlaybackMode::Repeat,
@@ -785,6 +819,13 @@ impl App {
             KeyCode::Char('n') => self.advance(true),
             KeyCode::Char('b') => self.previous(),
             KeyCode::Char('L') => self.toggle_like(),
+            KeyCode::Char('D') if self.is_playlist_list() => {
+                if self.pending_remove.is_some() {
+                    self.delete_playlist();
+                } else {
+                    self.confirm_delete_playlist();
+                }
+            }
             KeyCode::Char('D') => self.save_or_remove(),
             KeyCode::Char('?') | KeyCode::Char('h') | KeyCode::F(1) => self.help = true,
             KeyCode::Char('f') | KeyCode::Char('/') => {
@@ -808,6 +849,7 @@ impl App {
             KeyCode::Char('l') => self.open_section(Section::Likes),
             KeyCode::Char('s') => self.artist_search(false),
             KeyCode::Char('S') => self.artist_search(true),
+            KeyCode::Char('x') => self.remove_track_from_playlist(),
             _ => {}
         }
     }
@@ -857,6 +899,30 @@ impl App {
                     KeyCode::Char(c) if !c.is_control() && dialog.input.len() < 2048 => dialog.input.push(c),
                     _ => {}
                 }
+            }
+            _ => {}
+        }
+    }
+
+    /// The playlist creation dialog: input, submit, cancel.
+    fn on_playlist_key(&mut self, code: KeyCode) {
+        if code == KeyCode::Esc {
+            self.playlist_dialog = None;
+            self.status = Status::Ready;
+            return;
+        }
+        let Some(dialog) = self.playlist_dialog.as_mut() else { return };
+        match code {
+            KeyCode::Enter => {
+                self.create_playlist();
+            }
+            KeyCode::Backspace => {
+                dialog.input.pop();
+                dialog.error = None;
+            }
+            KeyCode::Char(c) if !c.is_control() && dialog.input.len() < 128 => {
+                dialog.input.push(c);
+                dialog.error = None;
             }
             _ => {}
         }
@@ -1193,6 +1259,60 @@ impl App {
         }
     }
 
+    /// Whether the current list is the playlists index (not a single playlist).
+    pub fn is_playlist_list(&self) -> bool {
+        self.list == ListKind::Playlists
+    }
+
+    /// Whether the current list is a single playlist (not the index).
+    pub fn is_playlist_view(&self) -> bool {
+        matches!(self.list, ListKind::Playlist(_))
+    }
+
+    /// Creates a new playlist from the dialog input.
+    fn create_playlist(&mut self) {
+        let title = self.playlist_dialog.take().map_or(String::new(), |d| d.input.trim().to_string());
+        if title.is_empty() {
+            self.status = Status::UnavailableOffline;
+            return;
+        }
+        if self.conn.is_offline() {
+            self.status = Status::UnavailableOffline;
+            return;
+        }
+        self.await_job(Job::PlaylistCreate { title });
+    }
+
+    /// Removes the currently selected track from the current playlist.
+    fn remove_track_from_playlist(&mut self) {
+        if !self.is_playlist_view() { return; }
+        let Some(Entry::Track(track)) = self.entries.get(self.selected) else { return };
+        let title = match &self.list {
+            ListKind::Playlist(t) => t.clone(),
+            _ => return,
+        };
+        self.net.post(Job::PlaylistRemoveTrack { playlist_id: title.clone(), track_id: track.id.clone() });
+        self.status = Status::PlaylistTrackRemoved;
+    }
+
+    /// First `D` on a playlist list: sets pending deletion and shows confirmation.
+    fn confirm_delete_playlist(&mut self) {
+        let Some(Entry::Playlist(p)) = self.entries.get(self.selected) else { return };
+        self.pending_remove = Some((p.id.clone(), Instant::now()));
+        self.status = Status::PlaylistConfirmDelete(p.title.clone());
+    }
+
+    /// Actually deletes the pending playlist.
+    fn delete_playlist(&mut self) {
+        let Some((id, _)) = self.pending_remove.take() else { return };
+        if self.conn.is_offline() {
+            self.status = Status::UnavailableOffline;
+            return;
+        }
+        self.net.post(Job::PlaylistDelete { id });
+        self.status = Status::Ready;
+    }
+
     fn on_mode_key(&mut self, code: KeyCode) {
         let Some((initial, selected, probing)) =
             self.mode_dialog.as_ref().map(|d| (d.initial, d.selected, d.probing))
@@ -1456,8 +1576,34 @@ impl App {
                 self.set_entries(kind, ps.into_iter().map(Entry::Playlist).collect());
                 if let Some(selected) = selected { self.selected = selected; }
             }
-            Ok(Outcome::HomePlaylists(_) | Outcome::Stream(_) | Outcome::Lyrics(_) | Outcome::Liked | Outcome::Fetched(_) | Outcome::Track(_) | Outcome::Ack | Outcome::Radio(_)) => {}
-            Err(e) => self.status = Status::Failed(kind, format!("{e:#}")),
+            Ok(Outcome::Playlist(playlist)) => {
+                // PlaylistCreate succeeded: refresh the playlist list.
+                self.status = Status::PlaylistCreated(playlist.title.clone());
+                self.await_job(Job::Playlists);
+            }
+            Ok(Outcome::Bool(true)) => {
+                // PlaylistRemoveTrack or PlaylistDelete succeeded.
+                match &done.job {
+                    Job::PlaylistRemoveTrack { playlist_id, .. } => {
+                        self.status = Status::PlaylistTrackRemoved;
+                        // Refresh the playlist contents.
+                        self.await_job(Job::PlaylistTracks { id: playlist_id.clone(), title: playlist_id.clone(), personal: None });
+                    }
+                    Job::PlaylistDelete { .. } => {
+                        // Refresh the playlist list.
+                        self.await_job(Job::Playlists);
+                    }
+                    _ => {}
+                }
+            }
+            Err(e) => {
+                match &done.job {
+                    Job::PlaylistRemoveTrack { .. } => self.status = Status::PlaylistRemoveFailed(format!("{e:#}")),
+                    Job::PlaylistDelete { .. } => self.status = Status::PlaylistDeleteFailed(format!("{e:#}")),
+                    _ => self.status = Status::Failed(kind, format!("{e:#}")),
+                }
+            }
+            Ok(Outcome::HomePlaylists(_) | Outcome::Stream(_) | Outcome::Lyrics(_) | Outcome::Liked | Outcome::Fetched(_) | Outcome::Track(_) | Outcome::Ack | Outcome::Radio(_) | Outcome::Bool(_)) => {}
         }
         true
     }

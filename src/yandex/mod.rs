@@ -288,6 +288,38 @@ impl MusicService for YandexService {
         Ok(self.mark(inline))
     }
 
+    fn playlist_create(&mut self, title: &str) -> Result<Playlist> {
+        let res = self.client.post_form(&format!("/users/{}/playlists", self.uid), &[
+            ("title", title),
+            ("decoration", "true"),
+        ])?;
+        let first = res.get(0).and_then(Value::as_object).context("no playlist in response")?;
+        let kind = first.get("kind").and_then(Value::as_i64).context("no kind")?;
+        let title = first.get("title").and_then(Value::as_str).context("no title")?.to_string();
+        let track_count = first.get("trackCount").and_then(Value::as_u64).unwrap_or(0) as usize;
+        Ok(Playlist {
+            id: format!("{}:{kind}", self.uid),
+            title,
+            track_count,
+        })
+    }
+
+    fn playlist_remove_track(&mut self, playlist_id: &str, track_id: &str) -> Result<()> {
+        let Some((owner, kind)) = playlist_id.split_once(':') else { bail!("bad playlist id {playlist_id}") };
+        self.client.post_form(&format!("/users/{owner}/playlists/{kind}/tracks/remove"), &[
+            ("tracks[from]", track_id),
+        ])?;
+        Ok(())
+    }
+
+    fn playlist_delete(&mut self, playlist_id: &str) -> Result<()> {
+        let Some((owner, kind)) = playlist_id.split_once(':') else { bail!("bad playlist id {playlist_id}") };
+        self.client.post_form(&format!("/users/{owner}/playlists/{kind}/delete"), &[
+            ("revision", "0"),
+        ])?;
+        Ok(())
+    }
+
     fn my_wave(&self) -> Result<Vec<Track>> {
         let res = self.client.get("/rotor/station/user:onyourwave/tracks", &[("settings2", "true")])?;
         let seq = res.get("sequence").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -724,6 +756,7 @@ mod live {
     //! Output never includes the token or signed URLs.
 
     use super::*;
+    use crate::app::Theme;
 
     fn service() -> YandexService {
         let token = crate::config::token().expect("no token configured");
@@ -892,7 +925,7 @@ mod live {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let press = |a: &mut App, c| a.on_key(KeyEvent::new(c, KeyModifiers::NONE));
 
-        let mut a = App::new(Box::new(service()), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut a = App::new(Box::new(service()), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         press(&mut a, KeyCode::Char('w'));
         press(&mut a, KeyCode::Char('j'));
         press(&mut a, KeyCode::Enter);
@@ -900,7 +933,7 @@ mod live {
         let json = serde_json::to_string(&a.snapshot()).unwrap();
         let title = a.current_track().unwrap().title.clone();
 
-        let mut b = App::new(Box::new(service()), Box::new(SimPlayer::default()), Lang::Ru);
+        let mut b = App::new(Box::new(service()), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
         b.restore(serde_json::from_str(&json).unwrap());
         println!("restored: {:?} at {:?}, state {:?}, quality {:?}", b.current_track().map(|t| &t.title), b.player.position(), b.player.state(), b.quality);
         assert_eq!(b.current_track().unwrap().title, title);

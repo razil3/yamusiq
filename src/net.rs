@@ -33,6 +33,12 @@ pub enum Job {
     Playlists,
     HomePlaylists,
     PlaylistTracks { id: String, title: String, personal: Option<crate::home::Kind> },
+    /// Create a new playlist with the given title.
+    PlaylistCreate { title: String },
+    /// Remove a track from a playlist.
+    PlaylistRemoveTrack { playlist_id: String, track_id: String },
+    /// Delete an entire playlist.
+    PlaylistDelete { id: String },
     Search { query: String, search_type: crate::model::SearchType },
     /// Play `track`; the worker resolves the stream (or plays a saved copy).
     Stream { track: Track, quality: crate::model::Quality, position: usize },
@@ -117,6 +123,8 @@ pub enum Outcome {
     Ack,
     Playlists(Vec<crate::model::Playlist>),
     HomePlaylists(Vec<crate::home::Recommendation>),
+    Playlist(crate::model::Playlist),
+    Bool(bool),
     /// A playable source, or none when the backend has no audio for the track.
     Stream(Option<crate::model::Stream>),
     Lyrics(Option<crate::model::Lyrics>),
@@ -294,6 +302,15 @@ fn run(service: &mut dyn MusicService, job: &Job, context: &RequestContext) -> a
         Job::Playlists => Outcome::Playlists(service.playlists()?),
         Job::HomePlaylists => Outcome::HomePlaylists(service.home_playlists()?),
         Job::PlaylistTracks { id, .. } => Outcome::Tracks(service.playlist_tracks(id)?),
+        Job::PlaylistCreate { title } => Outcome::Playlist(service.playlist_create(title)?),
+        Job::PlaylistRemoveTrack { playlist_id, track_id } => {
+            service.playlist_remove_track(playlist_id, track_id)?;
+            Outcome::Bool(true)
+        }
+        Job::PlaylistDelete { id } => {
+            service.playlist_delete(id)?;
+            Outcome::Bool(true)
+        }
         Job::Search { query, search_type } => Outcome::Tracks(service.search(query, *search_type)?),
         Job::LocalScan { root } => Outcome::Tracks(crate::local::scan(root)),
         Job::Stream { track, quality, .. } => Outcome::Stream(service.stream_with_context(&track.id, *quality, context)?),

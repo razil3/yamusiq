@@ -60,6 +60,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if app.link_dialog.is_some() { draw_link_dialog(frame, area, app, p); }
     if app.path_dialog.is_some() { draw_path_dialog(frame, area, app, p); }
     if app.mode_dialog.is_some() { draw_mode_dialog(frame, area, app, p); }
+    if app.playlist_dialog.is_some() { draw_playlist_dialog(frame, area, app, p); }
 }
 
 // ── primitives ───────────────────────────────────────────────────────────────
@@ -483,6 +484,26 @@ fn draw_link_dialog(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
         Line::from(""),
     ];
     if dialog.loading { lines.push(Line::from(Span::styled(t.buffering, Style::default().fg(p.muted)))); }
+    if let Some(error) = &dialog.error { lines.push(Line::from(Span::styled(error.clone(), Style::default().fg(p.text)))); }
+    frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }), inner);
+}
+
+fn draw_playlist_dialog(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
+    let Some(dialog) = &app.playlist_dialog else { return };
+    let t = app.lang.t();
+    let width = area.width.min(56);
+    let height = area.height.min(8);
+    let popup = Rect::new(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height);
+    frame.render_widget(Clear, popup);
+    let inner = framed_panel(frame, popup, t.link_title, t.link_hint, true, p);
+    let input_width = usize::from(inner.width.saturating_sub(2));
+    let input: String = dialog.input.chars().rev().take(input_width).collect::<Vec<_>>().into_iter().rev().collect();
+    let mut lines = vec![
+        Line::from(""),
+        Line::from(Span::styled(t.playlist_create_title, Style::default().fg(p.text))),
+        Line::from(Span::styled(format!("> {input}▏"), Style::default().fg(p.accent))),
+        Line::from(""),
+    ];
     if let Some(error) = &dialog.error { lines.push(Line::from(Span::styled(error.clone(), Style::default().fg(p.text)))); }
     frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }), inner);
 }
