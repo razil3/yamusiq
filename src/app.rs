@@ -843,19 +843,21 @@ impl App {
                 }
             }
             KeyCode::Char(c) => {
-                // Number keys 1-9 select a suggestion directly
+                // Number keys 1-9 select a suggestion directly (only when input is empty).
                 if let Some(d) = self.path_dialog.as_mut() {
                     if d.suggestions.is_empty() {
                         d.input.push(c);
                         d.error = None;
                         return;
                     }
-                    let digit = c.to_digit(10).unwrap_or(0) as usize;
-                    if digit > 0 && digit <= d.suggestions.len() {
-                        d.input = d.suggestions[digit - 1].clone();
-                        d.selected_suggestion = Some(digit - 1);
-                        d.error = None;
-                        return;
+                    if d.input.is_empty() {
+                        let digit = c.to_digit(10).unwrap_or(0) as usize;
+                        if digit > 0 && digit <= d.suggestions.len() {
+                            d.input = d.suggestions[digit - 1].clone();
+                            d.selected_suggestion = Some(digit - 1);
+                            d.error = None;
+                            return;
+                        }
                     }
                 }
                 // Default: append character to input

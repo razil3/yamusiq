@@ -213,6 +213,9 @@ fn real_main() -> Result<()> {
         if a.starts_with("--cache-size=") {
             continue;
         }
+        if a.starts_with("--library=") {
+            continue;
+        }
         if !cli::FLAGS.contains(&a.as_str()) {
             eprintln!("yamusiq: неизвестный аргумент {a}\n\n{}", cli::USAGE);
             std::process::exit(2);
