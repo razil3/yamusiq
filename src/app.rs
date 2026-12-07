@@ -717,7 +717,13 @@ impl App {
                 self.show_lyrics = !self.show_lyrics;
                 self.status = Status::Lyrics(self.show_lyrics);
             }
-            KeyCode::Char('o') => self.cycle_quality(),
+            KeyCode::Char('o') => {
+                if self.conn.is_offline() {
+                    self.status = Status::UnavailableOffline;
+                } else {
+                    self.cycle_quality();
+                }
+            }
             KeyCode::Char('m') => self.open_mode_dialog(false),
             KeyCode::Left if key.modifiers.contains(KeyModifiers::SHIFT) => self.back_to_parent(),
             KeyCode::Left if self.home_focused() => self.move_home(-1),
@@ -793,6 +799,10 @@ impl App {
         let Some(dialog) = self.link_dialog.as_mut() else { return };
         match code {
             KeyCode::Enter if !dialog.loading => {
+                if self.conn.is_offline() {
+                    self.status = Status::UnavailableOffline;
+                    return;
+                }
                 match crate::links::track_id(&dialog.input) {
                     Ok(id) => {
                         dialog.loading = true;
