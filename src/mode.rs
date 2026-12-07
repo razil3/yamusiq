@@ -7,7 +7,7 @@
 
 use anyhow::{bail, Result};
 
-use crate::model::{Lyrics, Playlist, Quality, Stream, Track};
+use crate::model::{Lyrics, Playlist, Quality, SearchType, Stream, Track};
 use crate::service::MusicService;
 
 /// How the player reaches its catalogue.
@@ -78,7 +78,7 @@ impl OfflineService {
 impl MusicService for OfflineService {
     fn name(&self) -> &str { &self.name }
 
-    fn search(&self, _query: &str) -> Result<Vec<Track>> { bail!(NO_NETWORK) }
+    fn search(&self, _query: &str, _search_type: SearchType) -> Result<Vec<Track>> { bail!(NO_NETWORK) }
     fn playlists(&self) -> Result<Vec<Playlist>> { bail!(NO_NETWORK) }
     fn playlist_tracks(&self, _playlist_id: &str) -> Result<Vec<Track>> { bail!(NO_NETWORK) }
     fn my_wave(&self) -> Result<Vec<Track>> { bail!(NO_NETWORK) }
@@ -109,7 +109,7 @@ impl LocalService {
 impl MusicService for LocalService {
     fn name(&self) -> &str { &self.name }
 
-    fn search(&self, _query: &str) -> Result<Vec<Track>> { bail!("local mode — no network search") }
+    fn search(&self, _query: &str, _search_type: SearchType) -> Result<Vec<Track>> { bail!("local mode — no network search") }
     fn playlists(&self) -> Result<Vec<Playlist>> { bail!("local mode — no playlists") }
     fn playlist_tracks(&self, _playlist_id: &str) -> Result<Vec<Track>> { bail!("local mode — no playlists") }
     fn my_wave(&self) -> Result<Vec<Track>> { bail!("local mode — no wave") }
@@ -140,7 +140,7 @@ mod tests {
     fn offline_service_reports_no_network_and_keeps_its_name() {
         let mut service = OfflineService::named("YANDEX · tester");
         assert_eq!(service.name(), "YANDEX · tester");
-        assert!(service.search("anything").is_err());
+        assert!(service.search("anything", SearchType::Tracks).is_err());
         assert!(service.playlists().is_err());
         assert!(service.playlist_tracks("1").is_err());
         assert!(service.my_wave().is_err());
@@ -170,7 +170,7 @@ mod tests {
     fn local_service_reports_no_network_and_keeps_its_name() {
         let mut service = LocalService::new();
         assert_eq!(service.name(), "LOCAL");
-        assert!(service.search("anything").is_err());
+        assert!(service.search("anything", SearchType::Tracks).is_err());
         assert!(service.playlists().is_err());
         assert!(service.playlist_tracks("1").is_err());
         assert!(service.my_wave().is_err());

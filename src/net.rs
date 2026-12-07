@@ -33,7 +33,7 @@ pub enum Job {
     Playlists,
     HomePlaylists,
     PlaylistTracks { id: String, title: String, personal: Option<crate::home::Kind> },
-    Search { query: String },
+    Search { query: String, search_type: crate::model::SearchType },
     /// Play `track`; the worker resolves the stream (or plays a saved copy).
     Stream { track: Track, quality: crate::model::Quality, position: usize },
     Artist { track: Track, all: bool },
@@ -294,7 +294,7 @@ fn run(service: &mut dyn MusicService, job: &Job, context: &RequestContext) -> a
         Job::Playlists => Outcome::Playlists(service.playlists()?),
         Job::HomePlaylists => Outcome::HomePlaylists(service.home_playlists()?),
         Job::PlaylistTracks { id, .. } => Outcome::Tracks(service.playlist_tracks(id)?),
-        Job::Search { query } => Outcome::Tracks(service.search(query)?),
+        Job::Search { query, search_type } => Outcome::Tracks(service.search(query, *search_type)?),
         Job::LocalScan { root } => Outcome::Tracks(crate::local::scan(root)),
         Job::Stream { track, quality, .. } => Outcome::Stream(service.stream_with_context(&track.id, *quality, context)?),
         Job::Artist { track, all } => Outcome::Tracks(service.artist_tracks_with_context(track, *all, context)?),
@@ -400,9 +400,9 @@ mod tests {
         let start = Instant::now();
         while gate.calls() == 0 && start.elapsed() < Duration::from_millis(500) { std::thread::sleep(Duration::from_millis(2)); }
         assert_eq!(gate.calls(), 1);
-        worker.post(Job::Search { query: "obsolete 1".into() });
-        worker.post(Job::Search { query: "obsolete 2".into() });
-        worker.post(Job::Search { query: "neon".into() });
+        worker.post(Job::Search { query: "obsolete 1".into(), search_type: crate::model::SearchType::Tracks });
+        worker.post(Job::Search { query: "obsolete 2".into(), search_type: crate::model::SearchType::Tracks });
+        worker.post(Job::Search { query: "neon".into(), search_type: crate::model::SearchType::Tracks });
         gate.release();
         let deadline = Instant::now() + Duration::from_secs(1);
         let answer = loop {
@@ -410,7 +410,7 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(2));
         };
-        assert_eq!(answer.job, Job::Search { query: "neon".into() });
+        assert_eq!(answer.job, Job::Search { query: "neon".into(), search_type: crate::model::SearchType::Tracks });
         assert_eq!(gate.calls(), 2, "one running call, then only the newest queued search");
     }
 

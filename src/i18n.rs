@@ -301,7 +301,7 @@ pub static RU: Texts = Texts {
     hint_info: "L ♥ · o качество · a/c/r",
     hint_playback: "␣ пауза · ←/→ перемотка · b предыдущий трек · n следующий трек",
     hint_volume: "+/− громкость",
-    hint_search: "⏎ найти · Esc отмена · ⌫ стереть",
+    hint_search: "⏎ найти · Esc отмена · ⌫ стереть · t тип",
     hint_footer: "? справка · Tab фокус · y текст · i язык · q выход",
     hint_help: "? / Esc закрыть",
 
@@ -475,7 +475,7 @@ pub static EN: Texts = Texts {
     hint_info: "L ♥ · o quality · a/c/r",
     hint_playback: "␣ pause · ←/→ seek · b previous track · n next track",
     hint_volume: "+/− volume",
-    hint_search: "⏎ search · Esc cancel · ⌫ erase",
+    hint_search: "⏎ search · Esc cancel · ⌫ erase · t type",
     hint_footer: "? help · Tab focus · y lyrics · i lang · q quit",
     hint_help: "? / Esc close",
 

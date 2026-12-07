@@ -9,7 +9,7 @@ use ratatui::style::Color;
 use crate::i18n::{fill, latin_key, Lang};
 use crate::library::{human_size, Finished, Library};
 use crate::sync::Sync;
-use crate::model::{Lyrics, Playlist, Quality, Track};
+use crate::model::{Lyrics, Playlist, Quality, SearchType, Track};
 use crate::player::{Player, PlayerState};
 use crate::net::{Job, Outcome, Worker};
 use crate::radio::{self, EventKind};
@@ -300,7 +300,7 @@ fn job_kind(job: &Job) -> ListKind {
         Job::Playlists => ListKind::Playlists,
         Job::HomePlaylists => ListKind::Overview,
         Job::PlaylistTracks { title, personal, .. } => personal.map_or_else(|| ListKind::Playlist(title.clone()), ListKind::HomePlaylist),
-        Job::Search { query } => ListKind::Search(query.clone()),
+        Job::Search { query, .. } => ListKind::Search(query.clone()),
         Job::Artist { track, all } => {
             let name = track.artist.split(", ").next().unwrap_or(&track.artist).to_string();
             if *all { ListKind::ArtistAll(name) } else { ListKind::Artist(name) }
@@ -389,6 +389,8 @@ pub struct App {
     pub section: usize,
     /// `Some` while the search prompt is open.
     pub query: Option<String>,
+    /// Search type filter, cycled with `t` during search.
+    pub search_type: SearchType,
     pub link_dialog: Option<LinkDialog>,
     /// The local-folder prompt, when no music folder was found.
     pub path_dialog: Option<PathDialog>,
@@ -503,6 +505,7 @@ impl App {
             focus: Focus::Nav,
             section: 0,
             query: None,
+            search_type: SearchType::Tracks,
             link_dialog: None,
             path_dialog: None,
             likes_list: None,
@@ -936,11 +939,15 @@ impl App {
                 if self.conn.is_offline() {
                     self.search_library(&query);
                 } else {
-                    self.await_job(Job::Search { query });
+                    let st = self.search_type;
+                    self.await_job(Job::Search { query, search_type: st });
                 }
             }
             KeyCode::Backspace => {
                 query.pop();
+            }
+            KeyCode::Char('t') => {
+                self.search_type = self.search_type.next();
             }
             KeyCode::Char(c) => query.push(c),
             _ => {}
@@ -1381,7 +1388,7 @@ impl App {
                     tracks
                 };
                 // For search, merge local tracks into the results.
-                let tracks = if let Job::Search { query } = &done.job {
+                let tracks = if let Job::Search { query, .. } = &done.job {
                     let needle = query.trim();
                     if needle.is_empty() {
                         tracks

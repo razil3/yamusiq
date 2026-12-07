@@ -71,6 +71,40 @@ impl Quality {
     }
 }
 
+/// Type of results to return from a Yandex Music search.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchType {
+    #[default]
+    Tracks,
+    Artists,
+    Albums,
+    Playlists,
+}
+
+impl SearchType {
+    pub const ALL: [SearchType; 4] = [Self::Tracks, Self::Artists, Self::Albums, Self::Playlists];
+
+    /// Cycle to the next type.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Tracks => Self::Artists,
+            Self::Artists => Self::Albums,
+            Self::Albums => Self::Playlists,
+            Self::Playlists => Self::Tracks,
+        }
+    }
+
+    /// Stable identifier for the Yandex Music API `type` parameter.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Tracks => "track",
+            Self::Artists => "artist",
+            Self::Albums => "album",
+            Self::Playlists => "playlist",
+        }
+    }
+}
+
 /// A playable source for a track.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stream {

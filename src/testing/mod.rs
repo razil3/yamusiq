@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use anyhow::{bail, Result};
 
-use crate::model::{Lyrics, Playlist, Quality, Stream, Track};
+use crate::model::{Lyrics, Playlist, Quality, SearchType, Stream, Track};
 use crate::service::{normalize, MusicService};
 
 /// How long a parked call waits before giving up, so a forgotten release fails
@@ -172,7 +172,7 @@ impl MusicService for FakeService {
         "TEST"
     }
 
-    fn search(&self, query: &str) -> Result<Vec<Track>> {
+    fn search(&self, query: &str, _search_type: SearchType) -> Result<Vec<Track>> {
         self.park.pass(GATE_TIMEOUT);
         let q = normalize(query.trim());
         if q.is_empty() {
@@ -350,13 +350,13 @@ mod tests {
     #[test]
     fn search_matches_title_artist_album_case_insensitively() {
         let s = FakeService::default();
-        assert_eq!(s.search("night").unwrap().len(), 1);
-        assert_eq!(s.search("NEON").unwrap().len(), 3);
-        assert_eq!(s.search("orbits").unwrap().len(), 2);
-        assert!(s.search("   ").unwrap().is_empty());
-        assert_eq!(s.search("ЕЛКИ").unwrap().len(), 1);
-        assert_eq!(s.search("ёлки").unwrap().len(), 1);
-        assert_eq!(s.search("ретроград").unwrap().len(), 2);
+        assert_eq!(s.search("night", SearchType::Tracks).unwrap().len(), 1);
+        assert_eq!(s.search("NEON", SearchType::Tracks).unwrap().len(), 3);
+        assert_eq!(s.search("orbits", SearchType::Tracks).unwrap().len(), 2);
+        assert!(s.search("   ", SearchType::Tracks).unwrap().is_empty());
+        assert_eq!(s.search("ЕЛКИ", SearchType::Tracks).unwrap().len(), 1);
+        assert_eq!(s.search("ёлки", SearchType::Tracks).unwrap().len(), 1);
+        assert_eq!(s.search("ретроград", SearchType::Tracks).unwrap().len(), 2);
     }
 
     #[test]

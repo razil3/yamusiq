@@ -5,7 +5,7 @@
 
 use anyhow::Result;
 
-use crate::model::{Lyrics, Playlist, Quality, Stream, Track};
+use crate::model::{Lyrics, Playlist, Quality, SearchType, Stream, Track};
 
 /// Cooperative cancellation: checked between HTTP batches, never held as a lock
 /// across network I/O. In-flight HTTP calls still obey the client's timeout.
@@ -28,7 +28,7 @@ impl RequestContext {
 pub trait MusicService: Send {
     /// Human-readable backend name shown in the UI.
     fn name(&self) -> &str;
-    fn search(&self, query: &str) -> Result<Vec<Track>>;
+    fn search(&self, query: &str, search_type: SearchType) -> Result<Vec<Track>>;
     fn playlists(&self) -> Result<Vec<Playlist>>;
     fn home_playlists(&self) -> Result<Vec<crate::home::Recommendation>> { Ok(Vec::new()) }
     fn playlist_tracks(&self, playlist_id: &str) -> Result<Vec<Track>>;

@@ -370,8 +370,15 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     match &app.query {
         Some(q) => {
             let cursor = if (app.frame / 5).is_multiple_of(2) { "▏" } else { " " };
+            let st = app.search_type;
+            let type_label = match st {
+                crate::model::SearchType::Tracks => "♪",
+                crate::model::SearchType::Artists => "♫",
+                crate::model::SearchType::Albums => "◈",
+                crate::model::SearchType::Playlists => "▤",
+            };
             let line = Line::from(vec![
-                Span::styled(format!(" {} ", t.search_prompt), Style::default().fg(p.accent).add_modifier(Modifier::BOLD)),
+                Span::styled(format!(" {} {} ", t.search_prompt, type_label), Style::default().fg(p.accent).add_modifier(Modifier::BOLD)),
                 Span::styled(q.clone(), Style::default().fg(p.accent)),
                 Span::styled(cursor, Style::default().fg(p.accent)),
             ]);
