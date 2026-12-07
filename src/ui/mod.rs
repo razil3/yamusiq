@@ -227,8 +227,10 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let back_width = if let Some(back_hint) = back_hint { (text_width(back_hint) as u16 + 2).min(area.width.saturating_sub(2)) } else { 0 };
     let available = usize::from(area.width.saturating_sub(4 + back_width));
     let full = if playlists { hint.to_string() } else { format!("{hint} · {}", t.hint_track_actions.join(" · ")) };
-    let compact = if matches!(app.list, crate::app::ListKind::Artist(_) | crate::app::ListKind::ArtistAll(_)) { t.hint_artist_compact } else { t.hint_list_compact };
-    let hint = if playlists || text_width(&full) <= available { full.as_str() }
+    let compact = if matches!(app.list, crate::app::ListKind::Artist(_) | crate::app::ListKind::ArtistAll(_)) { t.hint_artist_compact }
+        else if playlists { t.hint_playlists_compact }
+        else { t.hint_list_compact };
+    let hint = if text_width(&full) <= available { full.as_str() }
         else if text_width(compact) <= available { compact }
         else { t.hint_action_keys };
     let inner = framed_panel(frame, area, &app.list_caption(), if back_hint.is_some() { "" } else { hint }, focused, p);
