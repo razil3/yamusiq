@@ -2614,11 +2614,17 @@ mod tests {
             assert!(loaded.text(Lang::En).contains("tracks"));
             assert!(!loaded.text(Lang::En).contains(kind.title(Lang::Ru)));
             press(&mut a, KeyCode::Char('i'));
+            assert_eq!(a.lang, Lang::Ja);
+            assert!(a.list_caption().contains(kind.title(Lang::Ja)));
+            assert!(loaded.text(a.lang).contains(kind.title(Lang::Ja)));
+            press(&mut a, KeyCode::Char('i'));
             assert_eq!(a.lang, Lang::Ru);
             assert!(a.list_caption().contains(kind.title(Lang::Ru)));
             assert!(loaded.text(a.lang).contains(kind.title(Lang::Ru)));
             press(&mut a, KeyCode::Char('i'));
+            assert_eq!(a.lang, Lang::En);
             assert!(a.list_caption().contains(kind.title(Lang::En)));
+            assert!(loaded.text(a.lang).contains(kind.title(Lang::En)));
             let json = serde_json::to_string(&a.snapshot()).unwrap();
             let mut restored = app();
             restored.lang = Lang::En;

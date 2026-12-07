@@ -217,7 +217,7 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     };
     let back_hint = if app.can_back_to_likes() { Some(t.hint_back_likes) }
         else if matches!(app.list, crate::app::ListKind::Playlist(_) | crate::app::ListKind::HomePlaylist(_)) {
-            Some(if app.playlist_parent_is_home() { match app.lang { Lang::Ru => "Shift+← Главная", Lang::En => "Shift+← Home" } } else { t.hint_back_playlists })
+            Some(if app.playlist_parent_is_home() { match app.lang { Lang::Ru => "Shift+← ホーム", Lang::En => "Shift+← Home", Lang::Ja => "Shift+← ホーム" } } else { t.hint_back_playlists })
         }
         else { None };
     let back_width = if let Some(back_hint) = back_hint { (text_width(back_hint) as u16 + 2).min(area.width.saturating_sub(2)) } else { 0 };

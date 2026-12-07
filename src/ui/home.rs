@@ -8,6 +8,7 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let hint = match app.lang {
         Lang::Ru => "← → выбор · Enter открыть",
         Lang::En => "← → select · Enter open",
+        Lang::Ja => "← → 選択 · Enter開く",
     };
     let inner = super::framed_panel(frame, area, &app.list_caption(), hint, app.focus == Focus::List, p);
     if inner.width == 0 || inner.height == 0 { return; }
@@ -43,10 +44,13 @@ fn card(frame: &mut Frame, area: Rect, index: usize, app: &App, p: &Palette) {
         None => match (app.home.loading, app.home.failed, app.lang) {
             (true, _, Lang::Ru) => "Загрузка…".into(),
             (true, _, Lang::En) => "Loading…".into(),
+            (true, _, Lang::Ja) => "読み込み中…".into(),
             (_, true, Lang::Ru) => "Enter: повторить".into(),
             (_, true, Lang::En) => "Enter: retry".into(),
+            (_, true, Lang::Ja) => "Enter:再試行".into(),
             (_, _, Lang::Ru) => "Пока недоступен".into(),
             (_, _, Lang::En) => "Not available yet".into(),
+            (_, _, Lang::Ja) => "まだ利用できません".into(),
         },
     };
     let detail_rows = usize::from(usize::from(inner.height) > title_rows);

@@ -4,6 +4,7 @@
 pub enum Lang {
     Ru,
     En,
+    Ja,
 }
 
 impl Lang {
@@ -11,16 +12,19 @@ impl Lang {
         match self {
             Self::Ru => "ru",
             Self::En => "en",
+            Self::Ja => "ja",
         }
     }
 
-    /// Accepts "ru", "en", and locale-style values such as "en_US.UTF-8".
+    /// Accepts "ru", "en", "ja", and locale-style values such as "en_US.UTF-8".
     pub fn from_id(id: &str) -> Option<Self> {
         let id = id.to_lowercase();
         if id.starts_with("ru") {
             Some(Self::Ru)
         } else if id.starts_with("en") {
             Some(Self::En)
+        } else if id.starts_with("ja") {
+            Some(Self::Ja)
         } else {
             None
         }
@@ -29,7 +33,8 @@ impl Lang {
     pub fn toggle(self) -> Self {
         match self {
             Self::Ru => Self::En,
-            Self::En => Self::Ru,
+            Self::En => Self::Ja,
+            Self::Ja => Self::Ru,
         }
     }
 
@@ -37,6 +42,7 @@ impl Lang {
         match self {
             Self::Ru => &RU,
             Self::En => &EN,
+            Self::Ja => &JA,
         }
     }
 
@@ -53,7 +59,7 @@ impl Lang {
                     forms[2]
                 }
             }
-            Self::En => {
+            Self::En | Self::Ja => {
                 if n == 1 { forms[0] } else { forms[2] }
             }
         }
@@ -573,6 +579,180 @@ pub static EN: Texts = Texts {
         ("v  i", "visualizer motion · language RU/EN"),
         ("q / Ctrl-C", "quit"),
         ("", "Keys also work in the Russian layout"),
+    ],
+};
+
+pub static JA: Texts = Texts {
+    lang_name: "日本語",
+    likes_loaded: "{}/{} 読み込み済み",
+    likes_page_error: "次のページを読み込めませんでした",
+    list_track_wave: "トラックラジオ: {}",
+    st_link_copied: "リンクをコピーしました",
+    st_link_failed: "リンクのコピーに失敗しました: {}",
+    st_radio_failed: "ラジオ: {}",
+    st_need_track: "トラックを選択してください",
+    link_invalid: "トラックIDまたはYandex Musicのリンクを入力してください",
+    link_not_found: "トラックが見つからないか、アクセスできません",
+    radio_empty: "新しいトラックはありません；10秒後に再試行",
+    link_title: "トラックを開く",
+    link_prompt: "トラックのリンクまたはID",
+    link_hint: "Enterで再生 · Escでキャンセル",
+    sections: ["ホーム", "マイウェーブ", "プレイリスト", "お気に入り", "保存済み", "キャッシュ", "ローカルライブラリ"],
+    modes: ["リピードなし", "トラックリピート", "シャッフル", "プレイリストリピート"],
+    states: ["再生中", "一時停止", "停止"],
+    tracks: ["曲", "曲", "曲"],
+    playlists: ["プレイリスト", "プレイリスト", "プレイリスト"],
+
+    lbl_library: "ライブラリ",
+    lbl_visualizer: "ビジュアライザー",
+    lbl_bands: "周波数",
+    bands: ["32 Hz", "125 Hz", "500 Hz", "2 kHz", "8 kHz", "16 kHz"],
+    lbl_queue: "キュー: {}",
+    lbl_liked: "お気に入り: {}%",
+    lbl_cached: "保存済み: {}%",
+    lbl_info: "トラック情報",
+    lbl_volume: "音量: {}%",
+    lbl_help: "ヘルプ",
+    info_keys: ["アルバム", "長さ", "品質", "モード", "ステータス", "ファイル"],
+    tagline: "コンソール音楽プレイヤー",
+    tbl_track: "アーティスト — タイトル",
+    tbl_playlist: "プレイリスト",
+    tbl_time: "時間",
+
+    no_signal: "信号なし",
+    lyrics_none: "歌詞なし",
+    lyrics_hidden: "歌詞非表示 · y",
+    lyrics_manual: "手動スクロール",
+    lyrics_plain: "タイムコードなし歌詞",
+
+    list_overview: "ホーム",
+    list_wave: "マイウェーブ",
+    list_likes: "お気に入り",
+    list_cached: "保存済み",
+    list_cache: "キャッシュ",
+    list_local: "ローカルライブラリ",
+    list_playlists: "プレイリスト",
+    list_search: "検索: {}",
+    list_playlist: "プレイリスト: {}",
+    list_artist: "アーティスト: {} · 人気",
+    list_artist_all: "アーティスト: {} · 全曲",
+    hint_list_artist: "↑↓選択 · ⏎再生 · s人気 · S全曲",
+
+    hint_library: "↑↓ · ⏎開く",
+    hint_visualizer: "y歌詞 · [ ]スクロール · vアニメ",
+    hint_list: "↑↓選択 · ⏎再生 · D保存 · f検索",
+    hint_list_playlists: "↑↓選択 · ⏎開く · f検索",
+    hint_back_playlists: "Shift+←プレイリスト",
+    hint_back_likes: "Shift+←お気に入り",
+    hint_track_actions: ["Wトラックラジオ", "uリンクコピー", "Oトラック開く"],
+    hint_list_compact: "↑↓ · ⏎ · D · f · Wラジオ · uリンク · O開く",
+    hint_artist_compact: "↑↓ · ⏎ · s/S · Wラジオ · uリンク · O開く",
+    hint_action_keys: "↑↓ · ⏎ · W · u · O",
+    hint_bands: "vアニメ",
+    hint_queue: "n/bトラック",
+    hint_liked: "L ♥",
+    hint_cached: "D保存 · d全保存",
+    hint_info: "L ♥ · o品質 · a/c/r",
+    hint_playback: "␣一時停止 · ←/→シーク · b前トラック · n次トラック",
+    hint_volume: "+/−音量",
+    hint_search: "⏎検索 · Escキャンセル · ⌫削除 · tタイプ",
+    hint_footer: "?ヘルプ · Tabフォーカス · y歌詞 · i言語 · q終了",
+    hint_help: "? / Escで閉じる",
+
+    empty_list: ["ライブラリのセクションを選択してください(⏎)", "またはfで検索"],
+    not_playing: "再生中なし",
+    not_playing_hint: "トラックを選択して⏎を押してください",
+    search_prompt: "検索 ›",
+
+    st_ready: "準備完了 · ? — ヘルプ",
+    st_search_open: "クエリを入力してください",
+    st_search_cancelled: "検索がキャンセルされました",
+    st_mode: "再生モード: {}",
+    st_home: "ホーム",
+    st_failed: "{}: エラー — {}",
+    st_playing: "▶ {} — {}",
+    st_stopped: "停止しました",
+    st_paused: "一時停止中",
+    st_resumed: "再開します",
+    st_nothing_to_like: "お気に入りに追加するものはありません",
+    st_like_failed: "お気に入りの変更中にエラーが発生しました: {}",
+    st_liked: "♥ お気に入り: {}",
+    st_unliked: "♡ お気に入りから削除: {}",
+    st_artist_need_track: "まずトラックを再生または選択してください",
+    st_lang: "言語: {}",
+    st_lyrics_on: "歌詞を表示します",
+    st_lyrics_off: "歌詞を非表示にします",
+    st_stream_failed: "ストリームにアクセスできません: {}",
+    st_session_restored: "「{}」から再開 — ␣で再生",
+    st_sync_started: "⇣ お気に入り同期中: {} 読み込み済み、{} 既に保存済み · ⌥⇧D — 停止",
+    st_sync_nothing: "お気に入りは既に同期済み（{} 曲）",
+    st_sync_cancelled: "同期を停止しました — 進行中の読み込みは完了します",
+    st_sync_done: "⇣ 同期完了: {} 保存済み、{} エラー",
+    st_sync_failed: "同期: {}",
+    auto_label: "⇣ 自動",
+    st_saving: "⇣ 保存中「{}」…",
+    st_saved: "⇣ ライブラリに保存しました: {}",
+    st_save_failed: "「{}」の保存に失敗しました",
+    st_save_error: "保存中: {}",
+    st_confirm_remove: "「{}」は既にライブラリにあります — もう一度Dを押してファイルを削除",
+    st_removed: "ライブラリから削除しました: {}",
+    st_library_disabled: "ライブラリは利用できません",
+    no_audio_to_save: "トラックに利用可能なオーディオがありません",
+    file_saved: "保存済み",
+    file_saving: "読み込み中 {}%",
+    from_disk: "ディスクから",
+    lossless_missing: "losslessは利用できません",
+    st_quality: "品質: {}",
+    qualities: ["最高（lossless）", "高音質（AAC 256）", "標準（AAC 192）", "省エネ（HE-AAC 64）"],
+    st_audio_down: "オーディオをダウンロードしています",
+    st_offline: "オフラインモード · 「保存済み」が利用可能",
+    st_unavailable_offline: "オフラインでは利用できません",
+    st_no_local_library: "音楽フォルダが見つかりません — パスを設定してください",
+    st_local_read_only: "ローカルライブラリは読み取り専用です",
+    path_title: "ローカルライブラリ",
+    path_prompt: "音楽フォルダ",
+    path_hint: "Enter適用 · Tab切り替え · 1-3選択 · Escキャンセル",
+    path_invalid: "別のパスを試してください",
+    mode_title: "モード",
+    mode_hint: "↑↓選択 · Enter適用 · Esc閉じる",
+    mode_now: "現在: {}",
+    mode_probing: "接続を確認しています…",
+    mode_no_token: "保存されたキーがありません — 再度サインインしてください",
+    mode_no_network: "接続なし",
+    mode_names: ["オンライン", "オフライン", "ローカル"],
+    mode_actions: ["接続を確認 / オンラインに切り替え", "オフラインに切り替え", "ローカルのみのみ", "サインイン / アカウント切替", "閉じる"],
+    buffering: "バッファリング中",
+    window_title: "yamusiq · コンソール音楽プレイヤー",
+    fft_label: "スペクトラム",
+
+    help: &[
+        ("f", "トラック、アーティスト、アルバムを検索"),
+        ("W", "選択したトラックからのラジオ（リスト外では再生中のトラック）"),
+        ("u", "トラックリンクをコピー"),
+        ("O", "リンクまたはIDでトラックを開いて再生"),
+        ("w  p  l  d", "ウェーブ · プレイリスト · お気に入り · 保存済み"),
+        ("D", "ライブラリにトラックを保存；もう一度 — ファイルを削除"),
+        ("⌥⇧D", "全てのお気に入りを同期（もう一度 — 停止）"),
+        ("↑↓ / j k", "リストを移動"),
+        ("Tab", "フォーカスを切り替え: ライブラリ ↔ リスト"),
+        ("⏎", "セクションを開く / トラックを再生"),
+        ("␣", "一時停止 / 再開"),
+        ("n  b", "次 / 前のトラック"),
+        ("←  →", "ホーム: カード選択; それ以外の場合5秒シーク"),
+        ("L", "お気に入り / お気に入りを解除"),
+        ("s  S", "選択したトラックのアーティスト: 人気 · 全曲"),
+        ("a", "リピートなし"),
+        ("c", "リピートなし → トラックリピート → プレイリストリピート"),
+        ("r", "シャッフル"),
+        ("Shift+←", "プレイリスト / お気に入りへ戻る"),
+        ("+  −", "音量"),
+        ("o", "品質: 最高 → 高音質 → 標準 → 省エネ"),
+        ("m", "モード: オンライン · オフライン · ローカル"),
+        ("y", "歌詞の表示 / 非表示"),
+        ("[  ]", "歌詞を手動スクロール"),
+        ("v  i", "ビジュアライザーアニメ · 言語 RU/EN/JP"),
+        ("q / Ctrl-C", "終了"),
+        ("", "キーは日本語でも動作します"),
     ],
 };
 

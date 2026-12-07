@@ -113,6 +113,7 @@ fn auth_reason(lang: Lang) -> &'static str {
     match lang {
         Lang::Ru => "Сохранённый ключ больше не принимается (истёк или отозван) — нужен новый.",
         Lang::En => "The saved key is no longer accepted (expired or revoked) — a new one is needed.",
+        Lang::Ja => "保存されたキーは受け付けられなくなりました（期限切れまたは取り消し）— 新しいキーが必要です。",
     }
 }
 

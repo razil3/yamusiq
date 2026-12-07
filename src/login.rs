@@ -92,10 +92,34 @@ const EN: Texts = Texts {
     no_tty: "A Yandex Music key is needed but there is no terminal to ask in.\nGet a key here: {url}\nand put it in {path} or the YAMUSIQ_TOKEN variable.",
 };
 
+const JA: Texts = Texts {
+    title: "yamusiq · ヤンデックスミュージックにサインイン",
+    intro: "音楽を聴くには、yamusiqにヤンデックスミュージックのアクセスキー（OAuthトークン）が必要です。",
+    steps: &[
+        "1. ヤンデックスミュージックアプリのサインインページを開きます（下のリンク）。",
+        "2. アカウントにサインインします。ブラウザはmusic.yandex.ruに遷移し、以下のようなアドレスになります：",
+        "   https://music.yandex.ru/#access_token=y0_…&token_type=bearer…",
+        "3. このアドレス全体（またはaccess_token=の後のキーのみ）をコピーして貼り付けてください。",
+        "   ページが遷移してキーが消えた場合は、リンクを再度開いてください。",
+    ],
+    privacy: "キーはこのコンピューターにのみ保存されます：{path}（あなた以外読み取り不可）。\nアカウント切替：yamusiq --login / キー削除：yamusiq --logout",
+    open_q: "ブラウザでサインインページを開きますか？[Y/n] ",
+    opened: "ブラウザで開きました。",
+    manual: "手動で開く：",
+    prompt: "アドレスまたはキーを貼り付けてください（非表示表示；Enterで完了、空でキャンセル）：",
+    not_token: "キーの形式ではありません：access_token=…付きのアドレス、またはキー自体を貼り付けてください。",
+    rejected: "ヤンデックスがキーを受け付けませんでした。アドレスが切り捨てられているか、キーが古い可能性があります。",
+    cancelled: "サインインがキャンセルされました。",
+    ok: "✓ サインイン完了：{name}。キーを保存しました。",
+    env_note: "注意：YAMUSIQ_TOKENが設定されており、保存されたキーより優先されます。更新または削除してください。",
+    no_tty: "ヤンデックスミュージックのキーが必要ですが、端末がありません。\nここでキーを取得：{url}\n{path}に保存するか、YAMUSIQ_TOKEN変数に設定してください。",
+};
+
 fn texts(lang: Lang) -> &'static Texts {
     match lang {
         Lang::Ru => &RU,
         Lang::En => &EN,
+        Lang::Ja => &JA,
     }
 }
 

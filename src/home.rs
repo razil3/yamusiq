@@ -23,6 +23,9 @@ impl Kind {
             (Self::DejaVu, Lang::En) => "Deja Vu",
             (Self::Daily, Lang::En) => "Playlist of the Day",
             (Self::Stash, Lang::En) => "Stash",
+            (Self::DejaVu, Lang::Ja) => "デジャヴ",
+            (Self::Daily, Lang::Ja) => "今日のプレイリスト",
+            (Self::Stash, Lang::Ja) => "隠しコレクション",
         }
     }
 }
