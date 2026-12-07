@@ -209,8 +209,11 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let t = app.lang.t();
     let focused = app.focus == Focus::List;
     let playlists = matches!(app.list, crate::app::ListKind::Playlists);
+    let in_playlist = matches!(app.list, crate::app::ListKind::Playlist(_) | crate::app::ListKind::HomePlaylist(_));
     let hint = if playlists {
         t.hint_list_playlists
+    } else if in_playlist {
+        t.hint_playlist_tracks
     } else if matches!(app.list, crate::app::ListKind::Artist(_) | crate::app::ListKind::ArtistAll(_)) {
         t.hint_list_artist
     } else {

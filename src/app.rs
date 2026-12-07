@@ -769,8 +769,16 @@ impl App {
             KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
             KeyCode::Char('+') | KeyCode::Char('=') => self.change_volume(5),
             KeyCode::Char('-') => self.change_volume(-5),
-            KeyCode::Char('c') if self.list == ListKind::Playlists && self.playlist_dialog.is_none() => {
+            KeyCode::Char('N') if self.list == ListKind::Playlists && self.playlist_dialog.is_none() => {
                 self.playlist_dialog = Some(PlaylistDialog { input: String::new(), error: None });
+            }
+            KeyCode::Char('c') if self.list == ListKind::Playlists => {
+                let mode = match self.mode {
+                    PlaybackMode::All | PlaybackMode::Random => PlaybackMode::Repeat,
+                    PlaybackMode::Repeat => PlaybackMode::PlaylistLoop,
+                    PlaybackMode::PlaylistLoop => PlaybackMode::All,
+                };
+                self.set_mode(mode);
             }
             KeyCode::Char('c') => {
                 let mode = match self.mode {
