@@ -2,6 +2,8 @@
 
 [![macOS Apple Silicon](docs/badges/macos-apple-silicon.svg)](https://github.com/razil3/yamusiq/releases/latest)
 [![macOS Intel](docs/badges/macos-intel.svg)](https://github.com/razil3/yamusiq/releases/latest)
+[![Linux arm64](docs/badges/linux-arm64.svg)](https://github.com/razil3/yamusiq/releases/latest)
+[![Linux amd64](docs/badges/linux-amd64.svg)](https://github.com/razil3/yamusiq/releases/latest)
 [![Rust](docs/badges/rust.svg)](https://www.rust-lang.org/)
 [![crates.io](docs/badges/cargo.svg)](https://crates.io/crates/yamusiq)
 
