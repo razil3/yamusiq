@@ -377,11 +377,11 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
     let config = Config::load();
     let lang = config.resolve();
     let theme = config.theme();
-    let offline_backend = session
-        .as_ref()
-        .map(|s| s.backend.clone())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "YANDEX".to_string());
+    let mut offline_backend = if mode == Mode::Online {
+        service.name().to_string()
+    } else {
+        offline_name(session.as_ref())
+    };
     let mut app = App::new(service, player, lang, theme);
     app.quality_pref = config.quality();
     app.auto_download = config.auto_download.unwrap_or(false);
@@ -420,7 +420,13 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
     let mut media = audio_available.then(|| media::Controls::new(cache_dir));
     let mut titled = None;
     while !app.should_quit {
+        // Closing the mode dialog cancels the online request. A late probe
+        // must not reconnect after Escape or replace a newly chosen account.
+        if !app.mode_dialog.as_ref().is_some_and(|dialog| dialog.probing) {
+            probe = None;
+        }
         if let Some(request) = app.take_mode_request() {
+            probe = None;
             match request {
                 ModeRequest::Offline => {
                     app.apply_mode(Mode::Offline, Box::new(OfflineService::named(offline_backend.clone())));
@@ -450,6 +456,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
                     terminal.clear()?;
                     match result {
                         Ok(service) => {
+                            offline_backend = service::MusicService::name(&service).to_string();
                             app.apply_mode(Mode::Online, Box::new(service));
                             manual = true;
                             online_ok = true;
@@ -463,6 +470,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
             use std::sync::mpsc::TryRecvError;
             match rx.try_recv() {
                 Ok(Ok(service)) => {
+                    offline_backend = service::MusicService::name(&service).to_string();
                     app.apply_mode(Mode::Online, Box::new(service));
                     manual = true;
                     online_ok = true;

@@ -33,13 +33,6 @@ impl Theme {
         }
     }
 
-    /// Stable identifier for the config.
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Graphite => "graphite",
-        }
-    }
-
     /// Resolve the palette for this theme.
     pub fn palette(self) -> Palette {
         match self {
@@ -227,6 +220,8 @@ pub enum Status {
     PlaylistCreated(String),
     /// A track was removed from a playlist.
     PlaylistTrackRemoved,
+    PlaylistTrackAdded(String),
+    PlaylistAddFailed(String),
     /// Confirming playlist deletion: second D to proceed.
     PlaylistConfirmDelete(String),
     /// Failed to remove a track from a playlist.
@@ -284,6 +279,8 @@ impl Status {
             Self::NoLocalLibrary => t.st_no_local_library.into(),
             Self::LocalReadOnly => t.st_local_read_only.into(),
             Self::PlaylistCreated(title) => fill(t.st_playlist_created, &[title]),
+            Self::PlaylistTrackAdded(title) => fill(t.st_playlist_track_added, &[title]),
+            Self::PlaylistAddFailed(error) => fill(t.st_playlist_add_failed, &[error]),
             Self::PlaylistTrackRemoved => t.st_playlist_track_removed.into(),
             Self::PlaylistConfirmDelete(title) => fill(t.st_playlist_confirm_delete, &[title]),
             Self::PlaylistRemoveFailed(e) => fill(t.st_playlist_remove_failed, &[e]),
@@ -310,6 +307,16 @@ pub struct ModeDialog {
     pub probing: bool,
     /// Transient message under the list (e.g. a failed check).
     pub note: Option<String>,
+}
+
+/// A snapshot of the source track keeps selection/playback changes harmless.
+pub struct PlaylistPicker {
+    pub request: u64,
+    pub track: Track,
+    pub playlists: Vec<Playlist>,
+    pub selected: usize,
+    pub busy: bool,
+    pub error: Option<String>,
 }
 
 /// Small xorshift PRNG; good enough for shuffle and avoids a dependency.
@@ -360,6 +367,9 @@ fn job_kind(job: &Job) -> ListKind {
         | Job::SaveStream { .. }
         | Job::QualityStream { .. }
         | Job::SyncStream { .. }
+        | Job::PlaylistTargets { .. }
+        | Job::PlaylistAddTrack { .. }
+        | Job::PlaylistCreateWithTrack { .. }
         | Job::PlaylistCreate { .. }
         | Job::PlaylistRemoveTrack { .. }
         | Job::PlaylistDelete { .. } => ListKind::Overview,
@@ -450,6 +460,8 @@ pub struct App {
     pub link_dialog: Option<LinkDialog>,
     /// The playlist creation dialog.
     pub playlist_dialog: Option<PlaylistDialog>,
+    pub playlist_picker: Option<PlaylistPicker>,
+    next_playlist_request: u64,
     /// The local-folder prompt, when no music folder was found.
     pub path_dialog: Option<PathDialog>,
     likes_list: Option<likes::Cursor>,
@@ -479,6 +491,8 @@ pub struct App {
     pub selected: usize,
     playlist_parent: Option<(Vec<Entry>, usize)>,
     playlist_parent_kind: Option<ListKind>,
+    /// Stable API identity of the open playlist, separate from its display title.
+    playlist_id: Option<String>,
     artist_likes_parent: Option<LikesParent>,
     playlist_return_title: Option<String>,
     pub queue: Vec<Track>,
@@ -517,6 +531,7 @@ pub struct App {
     pub local: Vec<Track>,
     /// Track awaiting a second `D` to delete its file, and when asked.
     pending_remove: Option<(String, Instant)>,
+    pending_playlist_delete: Option<(String, Instant)>,
     /// Where to seek and pause once a restored track's stream arrives.
     pending_resume: Option<(usize, Duration)>,
     /// Space can request playback before the restored stream has arrived.
@@ -567,6 +582,8 @@ impl App {
             search_type: SearchType::Tracks,
             link_dialog: None,
             playlist_dialog: None,
+            playlist_picker: None,
+            next_playlist_request: 1,
             path_dialog: None,
             likes_list: None,
             likes_queue: None,
@@ -595,6 +612,7 @@ impl App {
             selected: 0,
             playlist_parent: None,
             playlist_parent_kind: None,
+            playlist_id: None,
             artist_likes_parent: None,
             playlist_return_title: None,
             queue: Vec::new(),
@@ -617,6 +635,7 @@ impl App {
             local_setting: None,
             local: Vec::new(),
             pending_remove: None,
+            pending_playlist_delete: None,
             pending_resume: None,
             restore_should_play: false,
             pause_when_ready: false,
@@ -723,7 +742,7 @@ impl App {
             return;
         }
         let code = match key.code {
-            KeyCode::Char(c) if self.query.is_none() && self.link_dialog.is_none() && self.path_dialog.is_none() => KeyCode::Char(latin_key(c)),
+            KeyCode::Char(c) if self.query.is_none() && self.link_dialog.is_none() && self.path_dialog.is_none() && self.playlist_dialog.is_none() => KeyCode::Char(latin_key(c)),
             other => other,
         };
         if key.modifiers.contains(KeyModifiers::CONTROL) && code == KeyCode::Char('c') {
@@ -744,6 +763,10 @@ impl App {
         }
         if self.playlist_dialog.is_some() {
             self.on_playlist_key(code);
+            return;
+        }
+        if self.playlist_picker.is_some() {
+            self.on_playlist_picker_key(code);
             return;
         }
         // ⌥⇧D: with "Option as Meta" it arrives as Alt+D; without, macOS
@@ -771,14 +794,6 @@ impl App {
             KeyCode::Char('-') => self.change_volume(-5),
             KeyCode::Char('N') if self.list == ListKind::Playlists && self.playlist_dialog.is_none() => {
                 self.playlist_dialog = Some(PlaylistDialog { input: String::new(), error: None });
-            }
-            KeyCode::Char('c') if self.list == ListKind::Playlists => {
-                let mode = match self.mode {
-                    PlaybackMode::All | PlaybackMode::Random => PlaybackMode::Repeat,
-                    PlaybackMode::Repeat => PlaybackMode::PlaylistLoop,
-                    PlaybackMode::PlaylistLoop => PlaybackMode::All,
-                };
-                self.set_mode(mode);
             }
             KeyCode::Char('c') => {
                 let mode = match self.mode {
@@ -827,19 +842,14 @@ impl App {
             KeyCode::Char('n') => self.advance(true),
             KeyCode::Char('b') => self.previous(),
             KeyCode::Char('L') => self.toggle_like(),
-            KeyCode::Char('D') if self.is_playlist_list() => {
-                if self.pending_remove.is_some() {
-                    self.delete_playlist();
-                } else {
-                    self.confirm_delete_playlist();
-                }
-            }
+            KeyCode::Char('D') if self.is_playlist_list() => self.delete_playlist(),
             KeyCode::Char('D') => self.save_or_remove(),
             KeyCode::Char('?') | KeyCode::Char('h') | KeyCode::F(1) => self.help = true,
             KeyCode::Char('f') | KeyCode::Char('/') => {
                 self.query = Some(String::new());
                 self.status = Status::SearchOpen;
             }
+            KeyCode::Char('P') => self.open_playlist_picker(),
             KeyCode::Char('p') => self.open_section(Section::Playlists),
             KeyCode::Char('w') => self.open_section(Section::Wave),
             KeyCode::Char('W') => {
@@ -1026,9 +1036,10 @@ impl App {
     }
 
     pub fn on_paste(&mut self, text: &str) {
-        if self.link_dialog.is_none() && self.query.is_none() && self.path_dialog.is_none() { return; }
+        if self.link_dialog.is_none() && self.query.is_none() && self.path_dialog.is_none() && self.playlist_dialog.is_none() { return; }
         for c in text.chars().filter(|c| !c.is_control()).take(2048) {
-            if self.link_dialog.is_some() { self.on_link_key(KeyCode::Char(c)); }
+            if self.playlist_dialog.is_some() { self.on_playlist_key(KeyCode::Char(c)); }
+            else if self.link_dialog.is_some() { self.on_link_key(KeyCode::Char(c)); }
             else if self.path_dialog.is_some() { self.on_path_key(KeyCode::Char(c)); }
             else if let Some(query) = self.query.as_mut() { query.push(c); }
         }
@@ -1094,6 +1105,7 @@ impl App {
             return;
         }
         self.selected = self.selected.saturating_add_signed(delta).min(self.entries.len() - 1);
+        self.pending_playlist_delete = None;
         if self.list == ListKind::Likes
             && self.selected.saturating_add(likes::PREFETCH + 1) >= self.entries.len()
             && let Some(cursor) = self.likes_list.clone()
@@ -1255,15 +1267,23 @@ impl App {
 
     /// Switches to `mode` with a fresh catalogue handle and a new worker.
     pub fn apply_mode(&mut self, mode: Mode, service: Box<dyn MusicService>) {
+        if self.service.name() != service.name() {
+            // Home cards belong to an account, not merely to the online mode.
+            self.home = crate::home::Home::default();
+        }
         self.conn = mode;
         self.service = service;
         self.net = Worker::spawn(self.service.clone_boxed());
         self.mode_dialog = None;
-        if mode.is_offline() {
-            self.start_offline();
-        } else {
+        self.home.loading = false;
+        self.playlist_dialog = None;
+        self.playlist_picker = None;
+        self.pending_playlist_delete = None;
+        match mode {
+            Mode::Offline => self.start_offline(),
+            Mode::Local => self.start_local(),
             // Returning online lands on Home, where the catalogue shows.
-            self.open_section(Section::Home);
+            Mode::Online => self.open_section(Section::Home),
         }
     }
 
@@ -1279,46 +1299,155 @@ impl App {
 
     /// Creates a new playlist from the dialog input.
     fn create_playlist(&mut self) {
-        let title = self.playlist_dialog.take().map_or(String::new(), |d| d.input.trim().to_string());
-        if title.is_empty() {
-            self.status = Status::UnavailableOffline;
-            return;
-        }
+        let Some(dialog) = self.playlist_dialog.as_ref() else { return };
+        let title = dialog.input.trim().to_string();
+        // Keep the prompt open so an empty name can be corrected.
+        if title.is_empty() { return; }
         if self.conn.is_offline() {
             self.status = Status::UnavailableOffline;
             return;
         }
-        self.await_job(Job::PlaylistCreate { title });
+        self.playlist_dialog = None;
+        if let Some(picker) = self.playlist_picker.as_mut() {
+            picker.busy = true;
+            picker.error = None;
+            self.net.post(Job::PlaylistCreateWithTrack { request: picker.request, title, track: picker.track.clone() });
+            return;
+        }
+        self.net.post(Job::PlaylistCreate { title });
+        self.status = Status::Loading(ListKind::Playlists);
+    }
+
+    fn open_playlist_picker(&mut self) {
+        if self.conn.is_offline() { self.status = Status::UnavailableOffline; return; }
+        let Some(track) = self.action_track().cloned() else { self.status = Status::NeedTrack; return };
+        if self.is_local_track(&track) || Path::new(&track.id).is_absolute() {
+            self.status = Status::LocalReadOnly;
+            return;
+        }
+        let request = self.next_playlist_request;
+        self.next_playlist_request = self.next_playlist_request.wrapping_add(1);
+        self.playlist_picker = Some(PlaylistPicker { request, track, playlists: Vec::new(), selected: 0, busy: true, error: None });
+        self.net.post(Job::PlaylistTargets { request });
+    }
+
+    fn on_playlist_picker_key(&mut self, code: KeyCode) {
+        if code == KeyCode::Esc { self.playlist_picker = None; return; }
+        let Some(picker) = self.playlist_picker.as_mut() else { return };
+        if picker.busy { return; }
+        match code {
+            KeyCode::Up | KeyCode::Char('k') => picker.selected = picker.selected.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => picker.selected = (picker.selected + 1).min(picker.playlists.len().saturating_sub(1)),
+            KeyCode::Char('N') => self.playlist_dialog = Some(PlaylistDialog { input: String::new(), error: None }),
+            KeyCode::Enter => {
+                if let Some(playlist) = picker.playlists.get(picker.selected).cloned() {
+                    picker.busy = true;
+                    picker.error = None;
+                    self.net.post(Job::PlaylistAddTrack { request: picker.request, playlist, track: picker.track.clone() });
+                } else {
+                    picker.busy = true;
+                    picker.error = None;
+                    self.net.post(Job::PlaylistTargets { request: picker.request });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn finish_playlist_picker(&mut self, job: &Job, result: anyhow::Result<Outcome>) -> bool {
+        if let Job::PlaylistTargets { request } = job {
+            let Some(picker) = self.playlist_picker.as_mut().filter(|p| p.request == *request) else { return true };
+            picker.busy = false;
+            match result {
+                Ok(Outcome::Playlists(playlists)) => { picker.playlists = playlists; picker.selected = 0; }
+                Err(error) => picker.error = Some(error.to_string()),
+                _ => {}
+            }
+            return true;
+        }
+        let (request, track) = match job {
+            Job::PlaylistAddTrack { request, track, .. } | Job::PlaylistCreateWithTrack { request, track, .. } => (*request, track),
+            _ => return true,
+        };
+        match result {
+            Ok(Outcome::Playlist(playlist)) => {
+                let created = matches!(job, Job::PlaylistCreateWithTrack { .. });
+                if self.current_playlist_id() == Some(playlist.id.as_str()) {
+                    self.entries.push(Entry::Track(track.clone()));
+                }
+                let targets = if self.list == ListKind::Playlists { Some(&mut self.entries) }
+                    else { self.playlist_parent.as_mut().map(|(entries, _)| entries) };
+                if let Some(entries) = targets {
+                    if let Some(Entry::Playlist(target)) = entries.iter_mut().find(|entry| matches!(entry, Entry::Playlist(p) if p.id == playlist.id)) {
+                        target.track_count += 1;
+                    } else if created { entries.push(Entry::Playlist(playlist.clone())); }
+                }
+                self.status = Status::PlaylistTrackAdded(playlist.title);
+                if self.playlist_picker.as_ref().is_some_and(|p| p.request == request) { self.playlist_picker = None; }
+            }
+            Err(error) => {
+                let message = format!("{error:#}");
+                self.status = Status::PlaylistAddFailed(message.clone());
+                if let Some(picker) = self.playlist_picker.as_mut().filter(|p| p.request == request) {
+                    picker.busy = false;
+                    picker.error = Some(message);
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Resolve a restored playlist through its cached parent on older sessions.
+    fn current_playlist_id(&self) -> Option<&str> {
+        if !self.is_playlist_view() { return None; }
+        self.playlist_id.as_deref().or_else(|| {
+            let (entries, selected) = self.playlist_parent.as_ref()?;
+            match entries.get(*selected)? {
+                Entry::Playlist(playlist) => Some(playlist.id.as_str()),
+                _ => None,
+            }
+        })
     }
 
     /// Removes the currently selected track from the current playlist.
     fn remove_track_from_playlist(&mut self) {
         if !self.is_playlist_view() { return; }
+        if self.conn.is_offline() {
+            self.status = Status::UnavailableOffline;
+            return;
+        }
         let Some(Entry::Track(track)) = self.entries.get(self.selected) else { return };
-        let title = match &self.list {
-            ListKind::Playlist(t) => t.clone(),
-            _ => return,
-        };
-        self.net.post(Job::PlaylistRemoveTrack { playlist_id: title.clone(), track_id: track.id.clone() });
-        self.status = Status::PlaylistTrackRemoved;
+        let Some(playlist_id) = self.current_playlist_id() else { return };
+        self.net.post(Job::PlaylistRemoveTrack { playlist_id: playlist_id.to_string(), track_id: track.id.clone() });
+        self.status = Status::Loading(self.list.clone());
     }
 
     /// First `D` on a playlist list: sets pending deletion and shows confirmation.
     fn confirm_delete_playlist(&mut self) {
         let Some(Entry::Playlist(p)) = self.entries.get(self.selected) else { return };
-        self.pending_remove = Some((p.id.clone(), Instant::now()));
+        self.pending_playlist_delete = Some((p.id.clone(), Instant::now()));
         self.status = Status::PlaylistConfirmDelete(p.title.clone());
     }
 
-    /// Actually deletes the pending playlist.
+    /// Deletes only the selected playlist after a matching, recent confirmation.
     fn delete_playlist(&mut self) {
-        let Some((id, _)) = self.pending_remove.take() else { return };
         if self.conn.is_offline() {
             self.status = Status::UnavailableOffline;
             return;
         }
+        let Some(Entry::Playlist(playlist)) = self.entries.get(self.selected) else { return };
+        let confirmed = self.pending_playlist_delete.as_ref().is_some_and(|(id, at)| {
+            *id == playlist.id && at.elapsed() < Duration::from_secs(4)
+        });
+        if !confirmed {
+            self.confirm_delete_playlist();
+            return;
+        }
+        let id = playlist.id.clone();
+        self.pending_playlist_delete = None;
         self.net.post(Job::PlaylistDelete { id });
-        self.status = Status::Ready;
+        self.status = Status::Loading(ListKind::Playlists);
     }
 
     fn on_mode_key(&mut self, code: KeyCode) {
@@ -1417,6 +1546,9 @@ impl App {
     /// Takes one finished catalogue job, if the worker has one for us.
     fn collect_job(&mut self) -> bool {
         let Some(done) = self.net.poll() else { return false };
+        if matches!(done.job, Job::PlaylistTargets { .. } | Job::PlaylistAddTrack { .. } | Job::PlaylistCreateWithTrack { .. }) {
+            return self.finish_playlist_picker(&done.job, done.result);
+        }
         // Stream and lyrics answers are not list loads; hand them to their own
         // handlers so the status line keeps saying "playing" / "buffering".
         if let Job::Stream { track, position, .. } = &done.job {
@@ -1497,6 +1629,9 @@ impl App {
             }
             return true;
         }
+        if matches!(done.job, Job::PlaylistCreate { .. } | Job::PlaylistRemoveTrack { .. } | Job::PlaylistDelete { .. }) {
+            return self.finish_playlist_mutation(&done.job, done.result);
+        }
         let kind = job_kind(&done.job);
         if done.job == Job::HomePlaylists {
             self.home.loading = false;
@@ -1575,8 +1710,13 @@ impl App {
                 } else {
                     tracks
                 };
+                let playlist_id = match &done.job {
+                    Job::PlaylistTracks { id, .. } => Some(id.clone()),
+                    _ => None,
+                };
                 self.status = Status::Loaded(kind.clone(), tracks.len());
                 self.set_entries(kind, tracks.into_iter().map(Entry::Track).collect());
+                self.playlist_id = playlist_id;
             }
             Ok(Outcome::Playlists(ps)) => {
                 self.status = Status::Loaded(kind.clone(), ps.len());
@@ -1584,34 +1724,57 @@ impl App {
                 self.set_entries(kind, ps.into_iter().map(Entry::Playlist).collect());
                 if let Some(selected) = selected { self.selected = selected; }
             }
-            Ok(Outcome::Playlist(playlist)) => {
-                // PlaylistCreate succeeded: refresh the playlist list.
-                self.status = Status::PlaylistCreated(playlist.title.clone());
-                self.await_job(Job::Playlists);
-            }
-            Ok(Outcome::Bool(true)) => {
-                // PlaylistRemoveTrack or PlaylistDelete succeeded.
-                match &done.job {
-                    Job::PlaylistRemoveTrack { playlist_id, .. } => {
-                        self.status = Status::PlaylistTrackRemoved;
-                        // Refresh the playlist contents.
-                        self.await_job(Job::PlaylistTracks { id: playlist_id.clone(), title: playlist_id.clone(), personal: None });
-                    }
-                    Job::PlaylistDelete { .. } => {
-                        // Refresh the playlist list.
-                        self.await_job(Job::Playlists);
-                    }
-                    _ => {}
+            Err(e) => self.status = Status::Failed(kind, format!("{e:#}")),
+            Ok(Outcome::HomePlaylists(_) | Outcome::Stream(_) | Outcome::Lyrics(_) | Outcome::Liked | Outcome::Fetched(_) | Outcome::Track(_) | Outcome::Ack | Outcome::Radio(_) | Outcome::Playlist(_)) => {}
+        }
+        true
+    }
+
+    /// Apply acknowledged edits in place; never replace a newer navigation request.
+    fn finish_playlist_mutation(&mut self, job: &Job, result: anyhow::Result<Outcome>) -> bool {
+        match (job, result) {
+            (Job::PlaylistCreate { .. }, Ok(Outcome::Playlist(playlist))) => {
+                if self.list == ListKind::Playlists {
+                    self.entries.push(Entry::Playlist(playlist.clone()));
+                    self.selected = self.entries.len() - 1;
+                    self.focus = Focus::List;
+                    self.status = Status::PlaylistCreated(playlist.title);
                 }
             }
-            Err(e) => {
-                match &done.job {
-                    Job::PlaylistRemoveTrack { .. } => self.status = Status::PlaylistRemoveFailed(format!("{e:#}")),
-                    Job::PlaylistDelete { .. } => self.status = Status::PlaylistDeleteFailed(format!("{e:#}")),
-                    _ => self.status = Status::Failed(kind, format!("{e:#}")),
+            (Job::PlaylistRemoveTrack { playlist_id, track_id }, Ok(Outcome::Ack)) => {
+                if self.current_playlist_id() == Some(playlist_id.as_str()) {
+                    if let Some(index) = self.entries.iter().position(|entry| matches!(entry, Entry::Track(track) if track.id == *track_id)) {
+                        self.entries.remove(index);
+                    }
+                    self.selected = self.selected.min(self.entries.len().saturating_sub(1));
+                    self.status = Status::PlaylistTrackRemoved;
+                }
+                // Keep the cached parent accurate when Shift+Left returns to it.
+                let playlists = if self.list == ListKind::Playlists { Some(&mut self.entries) }
+                    else { self.playlist_parent.as_mut().map(|(entries, _)| entries) };
+                if let Some(entries) = playlists {
+                    for entry in entries {
+                        if let Entry::Playlist(playlist) = entry
+                            && playlist.id == *playlist_id
+                        { playlist.track_count = playlist.track_count.saturating_sub(1); }
+                    }
                 }
             }
-            Ok(Outcome::HomePlaylists(_) | Outcome::Stream(_) | Outcome::Lyrics(_) | Outcome::Liked | Outcome::Fetched(_) | Outcome::Track(_) | Outcome::Ack | Outcome::Radio(_) | Outcome::Bool(_)) => {}
+            (Job::PlaylistDelete { id }, Ok(Outcome::Ack)) => {
+                if self.list == ListKind::Playlists {
+                    self.entries.retain(|entry| !matches!(entry, Entry::Playlist(playlist) if playlist.id == *id));
+                    self.selected = self.selected.min(self.entries.len().saturating_sub(1));
+                    self.status = Status::Loaded(ListKind::Playlists, self.entries.len());
+                }
+                if let Some((entries, selected)) = self.playlist_parent.as_mut() {
+                    entries.retain(|entry| !matches!(entry, Entry::Playlist(playlist) if playlist.id == *id));
+                    *selected = (*selected).min(entries.len().saturating_sub(1));
+                }
+            }
+            (Job::PlaylistRemoveTrack { .. }, Err(e)) => self.status = Status::PlaylistRemoveFailed(format!("{e:#}")),
+            (Job::PlaylistDelete { .. }, Err(e)) => self.status = Status::PlaylistDeleteFailed(format!("{e:#}")),
+            (_, Err(e)) => self.status = Status::Failed(ListKind::Playlists, format!("{e:#}")),
+            _ => {}
         }
         true
     }
@@ -1721,6 +1884,8 @@ impl App {
             self.artist_likes_parent = None;
         }
         self.list = kind;
+        self.playlist_id = None;
+        self.pending_playlist_delete = None;
         self.likes_list = None;
         self.retain_likes_pages();
         self.radio_list_view = self.radio_list_view.wrapping_add(1);
@@ -1978,6 +2143,7 @@ impl App {
         self.volume = s.volume.min(100);
         self.player.set_volume(self.volume);
         self.list = s.list;
+        self.playlist_id = None;
         self.entries = s.entries;
         // The cache list exists only offline: a session closed offline that
         // reopens online falls back to Home rather than a stale cache listing.
@@ -2249,8 +2415,8 @@ impl App {
     /// Offline search over the saved library (title or artist, «ё» folded).
     fn search_library(&mut self, query: &str) {
         let needle = crate::service::normalize(query.trim());
-        // Search the saved library and the local music folder together.
-        let mut source = self.library.tracks();
+        // Local-only mode searches the chosen folder, not the account downloads.
+        let mut source = if self.conn == Mode::Local { Vec::new() } else { self.library.tracks() };
         source.extend(self.local.iter().cloned());
         let tracks: Vec<Track> = source
             .into_iter()
@@ -2640,6 +2806,180 @@ mod tests {
     use super::*;
     use crate::player::SimPlayer;
     use crate::testing::FakeService;
+
+    #[test]
+    fn add_to_playlist_keeps_source_track_and_does_not_change_playback() {
+        let mut a = app();
+        press_wait(&mut a, KeyCode::Char('l'));
+        a.focus = Focus::List;
+        let track = a.selected_track().unwrap().clone();
+        let entries = a.entries.clone();
+        let queue = a.queue.clone();
+        press_wait(&mut a, KeyCode::Char('P'));
+        assert_eq!(a.playlist_picker.as_ref().unwrap().track.id, track.id);
+        let playlist = a.playlist_picker.as_ref().unwrap().playlists[0].clone();
+        // Playback/list state can change while a modal holds the original track.
+        a.selected = 1;
+        press(&mut a, KeyCode::Enter);
+        press(&mut a, KeyCode::Enter); // Must not submit twice while busy.
+        settle(&mut a);
+        assert!(a.playlist_picker.is_none());
+        assert!(matches!(a.status, Status::PlaylistTrackAdded(_)));
+        assert_eq!(a.entries, entries);
+        assert_eq!(a.queue, queue);
+        let tracks = a.service.playlist_tracks(&playlist.id).unwrap();
+        assert_eq!(tracks.len(), playlist.track_count + 1);
+        assert_eq!(tracks.last().unwrap().id, track.id);
+    }
+
+    #[test]
+    fn picker_can_create_a_playlist_and_add_the_original_track() {
+        let mut a = app();
+        press_wait(&mut a, KeyCode::Char('l'));
+        a.focus = Focus::List;
+        let track = a.selected_track().unwrap().clone();
+        press_wait(&mut a, KeyCode::Char('P'));
+        press(&mut a, KeyCode::Char('N'));
+        press(&mut a, KeyCode::Esc);
+        assert!(a.playlist_picker.is_some());
+        assert!(a.playlist_dialog.is_none());
+        press(&mut a, KeyCode::Char('N'));
+        a.on_paste("Новый с треком");
+        press_wait(&mut a, KeyCode::Enter);
+        assert!(a.playlist_picker.is_none());
+        let playlists = a.service.playlists().unwrap();
+        let playlist = playlists.iter().find(|p| p.title == "Новый с треком").unwrap();
+        assert_eq!(playlist.track_count, 1);
+        assert_eq!(a.service.playlist_tracks(&playlist.id).unwrap()[0].id, track.id);
+    }
+
+    #[test]
+    fn playlist_picker_reports_failures_and_allows_retry() {
+        let mut a = app();
+        press_wait(&mut a, KeyCode::Char('l'));
+        a.focus = Focus::List;
+        press_wait(&mut a, KeyCode::Char('P'));
+        let valid = a.playlist_picker.as_ref().unwrap().playlists[0].clone();
+        a.playlist_picker.as_mut().unwrap().playlists[0].id = "missing".into();
+        press_wait(&mut a, KeyCode::Enter);
+        let picker = a.playlist_picker.as_mut().unwrap();
+        assert!(!picker.busy);
+        assert!(picker.error.is_some());
+        picker.playlists[0] = valid;
+        assert!(matches!(a.status, Status::PlaylistAddFailed(_)));
+        press_wait(&mut a, KeyCode::Enter);
+        assert!(a.playlist_picker.is_none());
+        assert!(matches!(a.status, Status::PlaylistTrackAdded(_)));
+    }
+
+    #[test]
+    fn playlist_picker_cancels_without_mutations_and_rejects_local_offline() {
+        let mut a = app();
+        press_wait(&mut a, KeyCode::Char('l'));
+        a.focus = Focus::List;
+        let before = a.service.playlists().unwrap();
+        press(&mut a, KeyCode::Char('P'));
+        press(&mut a, KeyCode::Esc);
+        settle(&mut a);
+        assert!(a.playlist_picker.is_none());
+        assert_eq!(a.service.playlists().unwrap(), before);
+        assert!(!a.should_quit);
+        for mode in [Mode::Offline, Mode::Local] {
+            a.conn = mode;
+            press(&mut a, KeyCode::Char('P'));
+            assert!(a.playlist_picker.is_none());
+            assert!(matches!(a.status, Status::UnavailableOffline));
+            assert!(!a.net.is_busy());
+        }
+        a.conn = Mode::Online;
+        a.entries = vec![Entry::Track(Track { id: "/tmp/local-song.flac".into(), ..a.selected_track().unwrap().clone() })];
+        a.selected = 0;
+        press(&mut a, KeyCode::Char('P'));
+        assert!(a.playlist_picker.is_none());
+        assert!(matches!(a.status, Status::LocalReadOnly));
+    }
+
+    #[test]
+    fn playlist_create_preserves_unicode_and_rejects_empty_names() {
+        let mut a = app();
+        press_wait(&mut a, KeyCode::Char('p'));
+        press(&mut a, KeyCode::Char('N'));
+        press(&mut a, KeyCode::Enter);
+        assert!(a.playlist_dialog.is_some());
+        type_str(&mut a, "Мой ");
+        a.on_paste("плейлист");
+        assert_eq!(a.playlist_dialog.as_ref().unwrap().input, "Мой плейлист");
+        press_wait(&mut a, KeyCode::Enter);
+        assert!(matches!(&a.entries[a.selected], Entry::Playlist(p) if p.title == "Мой плейлист"));
+        assert!(matches!(a.status, Status::PlaylistCreated(_)));
+        press_wait(&mut a, KeyCode::Char('p'));
+        assert_eq!(a.entries.len(), 4);
+    }
+
+    #[test]
+    fn playlist_remove_uses_stable_id_and_updates_parent_without_reloading() {
+        let mut a = app();
+        press_wait(&mut a, KeyCode::Char('p'));
+        press_wait(&mut a, KeyCode::Enter);
+        assert_eq!(a.current_playlist_id(), Some("p1"));
+        let title = a.list.clone();
+        press_wait(&mut a, KeyCode::Char('x'));
+        assert_eq!(a.list, title);
+        assert_eq!(a.entries.len(), 2);
+        assert!(matches!(a.status, Status::PlaylistTrackRemoved));
+        a.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        assert!(matches!(&a.entries[0], Entry::Playlist(p) if p.track_count == 2));
+        press_wait(&mut a, KeyCode::Enter);
+        assert_eq!(a.entries.len(), 2);
+        a.conn = Mode::Offline;
+        press(&mut a, KeyCode::Char('x'));
+        assert!(matches!(a.status, Status::UnavailableOffline));
+        assert!(!a.net.is_busy());
+    }
+
+    #[test]
+    fn playlist_deletion_confirmation_matches_selection_and_expires() {
+        let mut a = app();
+        press_wait(&mut a, KeyCode::Char('p'));
+        press(&mut a, KeyCode::Char('D'));
+        press(&mut a, KeyCode::Down);
+        press(&mut a, KeyCode::Char('D'));
+        assert_eq!(a.entries.len(), 3);
+        assert!(matches!(&a.status, Status::PlaylistConfirmDelete(title) if title == "Фокус"));
+        a.pending_playlist_delete.as_mut().unwrap().1 = Instant::now() - Duration::from_secs(5);
+        press(&mut a, KeyCode::Char('D'));
+        assert!(!a.net.is_busy());
+        press_wait(&mut a, KeyCode::Char('D'));
+        assert_eq!(a.entries.len(), 2);
+        assert!(a.entries.iter().all(|e| !matches!(e, Entry::Playlist(p) if p.id == "p2")));
+    }
+
+    #[test]
+    fn playlist_mutation_survives_navigation_without_replacing_the_new_view() {
+        let fake = FakeService::default();
+        let gate = fake.gate();
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
+        press_wait(&mut a, KeyCode::Char('p'));
+        press(&mut a, KeyCode::Char('N'));
+        type_str(&mut a, "Created");
+        gate.hold();
+        press(&mut a, KeyCode::Enter);
+        press(&mut a, KeyCode::Char('l'));
+        gate.release();
+        settle(&mut a);
+        assert_eq!(a.list, ListKind::Likes);
+        press_wait(&mut a, KeyCode::Char('p'));
+        assert!(a.entries.iter().any(|entry| matches!(entry, Entry::Playlist(p) if p.title == "Created")));
+    }
+
+    #[test]
+    fn switching_to_local_opens_its_path_prompt_not_the_saved_library() {
+        let mut a = app();
+        a.local_root = None;
+        a.apply_mode(Mode::Local, Box::new(crate::mode::LocalService::new()));
+        assert!(a.path_dialog.is_some());
+        assert_ne!(a.list, ListKind::Cached);
+    }
 
     fn app() -> App {
         App::new(Box::new(FakeService::default()), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite)

@@ -82,8 +82,6 @@ pub enum SearchType {
 }
 
 impl SearchType {
-    pub const ALL: [SearchType; 4] = [Self::Tracks, Self::Artists, Self::Albums, Self::Playlists];
-
     /// Cycle to the next type.
     pub fn next(self) -> Self {
         match self {

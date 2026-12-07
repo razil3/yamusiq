@@ -5,7 +5,7 @@
 [![Rust](docs/badges/rust.svg)](https://www.rust-lang.org/)
 [![crates.io](docs/badges/cargo.svg)](https://crates.io/crates/yamusiq)
 
-[English](README.en.md) · **Версия 1.3.1**
+[English](README.en.md) · **Версия 1.4.0**
 
 Клиент Яндекс Музыки для терминала с управлением с клавиатуры. macOS на Apple Silicon и Intel / Linux (amd64/arm64)
 
@@ -57,7 +57,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 | Переменная | Назначение |
 | --- | --- |
-| `YAMUSIQ_VERSION=v1.3.1` | Установить конкретный релиз вместо последнего |
+| `YAMUSIQ_VERSION=v1.4.0` | Установить конкретный релиз вместо последнего |
 | `YAMUSIQ_BIN_DIR` | Каталог команды `yamusiq` |
 | `YAMUSIQ_APP_DIR` | Каталог `.app` на macOS или установок плеера на Linux |
 | `YAMUSIQ_INSTALL_DEPS=1` / `0` | Разрешить / запретить установку недостающих зависимостей без вопроса |
@@ -65,7 +65,7 @@ export PATH="$HOME/.local/bin:$PATH"
 При `curl … | sh` переменные задавайте команде `sh`, например:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | YAMUSIQ_VERSION=v1.3.1 sh
+curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | YAMUSIQ_VERSION=v1.4.0 sh
 ```
 
 Homebrew установщик не устанавливает: если его нет, откройте [brew.sh](https://brew.sh/).
@@ -119,6 +119,7 @@ yamusiq пишет, где взять ключ, и завершается.
 | --- | --- |
 | `f` | поиск (введите, `Enter` — запуск, `Esc` — отмена) |
 | `p` / `w` / `l` / `d` | плейлисты / моя волна / лайки / сохранённое (локальная медиатека) |
+| `P` (Shift+p) | добавить выделенный трек в свой плейлист: `↑↓` выбор, `Enter` добавить, `N` создать новый, `Esc` отмена; только онлайн |
 | `W` | запустить Волну по выделенному треку (вне списка — по играющему) |
 | `u` | скопировать публичную ссылку на трек в буфер обмена (macOS и Linux) |
 | `O` (Shift+o) | модальное окно: вставить ссылку или ID, `Enter` — открыть и играть, `Esc` — отменить |
@@ -252,10 +253,10 @@ cd yamusiq
 cargo run --release --locked
 ```
 
-После публикации 1.3.1 на crates.io доступна установка через Cargo:
+После публикации 1.4.0 на crates.io доступна установка через Cargo:
 
 ```sh
-cargo install yamusiq --version 1.3.1 --locked
+cargo install yamusiq --version 1.4.0 --locked
 ```
 
 При `cargo run` и обычном `cargo install` медиакнопки и перемотка работают, но
@@ -279,7 +280,7 @@ sh scripts/bundle.sh target/release/yamusiq dist/yamusiq.app
 `./yamusiq`, сохраняя `.app` рядом.
 
 Имена всех архивов следуют одному шаблону `yamusiq-<версия>-<os>-<арх>.tar.gz`:
-например `yamusiq-1.3.1-macos-arm64.tar.gz` и `yamusiq-1.3.1-linux-amd64.tar.gz`.
+например `yamusiq-1.4.0-macos-arm64.tar.gz` и `yamusiq-1.4.0-linux-amd64.tar.gz`.
 
 ```sh
 # Проверить native .app и архив во временном каталоге, без входа и музыки:

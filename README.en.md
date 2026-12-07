@@ -5,7 +5,7 @@
 [![Rust](docs/badges/rust.svg)](https://www.rust-lang.org/)
 [![crates.io](docs/badges/cargo.svg)](https://crates.io/crates/yamusiq)
 
-[Русский](README.md) · **Version 1.3.1**
+[Русский](README.md) · **Version 1.4.0**
 
 Keyboard-first Yandex Music terminal client for macOS (Apple Silicon / Intel) and Linux (amd64 / arm64).
 
@@ -58,7 +58,7 @@ Rerun the same install command to update. Your settings and music library are pr
 
 | Variable | Purpose |
 | --- | --- |
-| `YAMUSIQ_VERSION=v1.3.1` | Install a specific release instead of the latest |
+| `YAMUSIQ_VERSION=v1.4.0` | Install a specific release instead of the latest |
 | `YAMUSIQ_BIN_DIR` | Directory for the `yamusiq` command |
 | `YAMUSIQ_APP_DIR` | Parent directory for the macOS `.app` or Linux installations |
 | `YAMUSIQ_INSTALL_DEPS=1` / `0` | Allow / refuse missing dependency installation without a prompt |
@@ -66,7 +66,7 @@ Rerun the same install command to update. Your settings and music library are pr
 With `curl … | sh`, set variables on the `sh` command, for example:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | YAMUSIQ_VERSION=v1.3.1 sh
+curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | YAMUSIQ_VERSION=v1.4.0 sh
 ```
 
 The installer does not install Homebrew itself; visit [brew.sh](https://brew.sh/)
@@ -116,6 +116,7 @@ Controls:
 | --- | --- |
 | `f` | search (type, `Enter` run, `Esc` cancel) |
 | `p` / `w` / `l` / `d` | playlists / My Wave / likes / saved (local library) |
+| `P` (Shift+p) | add the selected track to your playlist: `↑↓` choose, `Enter` add, `N` create a new playlist, `Esc` cancel; online only |
 | `W` | start radio from the selected track (outside the list: the playing track) |
 | `u` | copy the track’s public Yandex Music link to the clipboard (macOS and Linux) |
 | `O` (Shift+o) | open a modal: paste a shared track link or ID, `Enter` to open and play, `Esc` to cancel |
@@ -193,10 +194,10 @@ cd yamusiq
 cargo run --release --locked
 ```
 
-Once 1.3.1 is published on crates.io, Cargo installation is available:
+Once 1.4.0 is published on crates.io, Cargo installation is available:
 
 ```sh
-cargo install yamusiq --version 1.3.1 --locked
+cargo install yamusiq --version 1.4.0 --locked
 ```
 
 Plain `cargo run` / `cargo install` support commands and seeking but not
@@ -219,7 +220,7 @@ Local builds and release CI use the same pipeline: `dist.sh` → `pack.sh` →
 `yamusiq`. Run `./yamusiq` from an extracted archive, keeping the adjacent `.app`.
 
 Every archive follows one naming scheme, `yamusiq-<version>-<os>-<arch>.tar.gz`:
-for example `yamusiq-1.3.1-macos-arm64.tar.gz` and `yamusiq-1.3.1-linux-amd64.tar.gz`.
+for example `yamusiq-1.4.0-macos-arm64.tar.gz` and `yamusiq-1.4.0-linux-amd64.tar.gz`.
 
 ```sh
 # Native bundle and archive smoke test in a temporary directory; no account/audio:

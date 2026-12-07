@@ -60,6 +60,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if app.link_dialog.is_some() { draw_link_dialog(frame, area, app, p); }
     if app.path_dialog.is_some() { draw_path_dialog(frame, area, app, p); }
     if app.mode_dialog.is_some() { draw_mode_dialog(frame, area, app, p); }
+    if app.playlist_picker.is_some() { draw_playlist_picker(frame, area, app, p); }
     if app.playlist_dialog.is_some() { draw_playlist_dialog(frame, area, app, p); }
 }
 
@@ -209,7 +210,7 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let t = app.lang.t();
     let focused = app.focus == Focus::List;
     let playlists = matches!(app.list, crate::app::ListKind::Playlists);
-    let in_playlist = matches!(app.list, crate::app::ListKind::Playlist(_) | crate::app::ListKind::HomePlaylist(_));
+    let in_playlist = app.is_playlist_view();
     let hint = if playlists {
         t.hint_list_playlists
     } else if in_playlist {
@@ -226,13 +227,28 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
         else { None };
     let back_width = if let Some(back_hint) = back_hint { (text_width(back_hint) as u16 + 2).min(area.width.saturating_sub(2)) } else { 0 };
     let available = usize::from(area.width.saturating_sub(4 + back_width));
-    let full = if playlists { hint.to_string() } else { format!("{hint} · {}", t.hint_track_actions.join(" · ")) };
+    let full = if playlists { hint.to_string() } else if in_playlist { format!("{hint} · {}", t.hint_track_actions[1..].join(" · ")) } else { format!("{hint} · {}", t.hint_track_actions.join(" · ")) };
     let compact = if matches!(app.list, crate::app::ListKind::Artist(_) | crate::app::ListKind::ArtistAll(_)) { t.hint_artist_compact }
         else if playlists { t.hint_playlists_compact }
+        else if in_playlist { t.hint_playlist_tracks_compact }
         else { t.hint_list_compact };
+    // Keep whole key/action pairs on narrow playlist panels, rather than
+    // replacing their descriptions with an unexplained row of keys.
+    let mut playlist_hint = compact;
+    if playlists || in_playlist {
+        while text_width(playlist_hint) > available {
+            playlist_hint = playlist_hint.rsplit_once(" · ").map_or("", |(prefix, _)| prefix);
+        }
+    }
+    let mut action_hint = t.hint_action_keys;
+    while text_width(action_hint) > available {
+        action_hint = action_hint.rsplit_once(" · ").map_or("", |(prefix, _)| prefix);
+    }
     let hint = if text_width(&full) <= available { full.as_str() }
+        else if (playlists || in_playlist) && text_width(hint) <= available { hint }
+        else if playlists || in_playlist { playlist_hint }
         else if text_width(compact) <= available { compact }
-        else { t.hint_action_keys };
+        else { action_hint };
     let inner = framed_panel(frame, area, &app.list_caption(), if back_hint.is_some() { "" } else { hint }, focused, p);
     if let Some(back_hint) = back_hint.filter(|_| area.height > 0) {
         // Keep back navigation on the left, with the other actions sharing
@@ -493,6 +509,35 @@ fn draw_link_dialog(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }), inner);
 }
 
+fn draw_playlist_picker(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
+    let Some(picker) = &app.playlist_picker else { return };
+    let t = app.lang.t();
+    let width = area.width.min(78);
+    let height = area.height.min(18);
+    let popup = Rect::new(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height);
+    frame.render_widget(Clear, popup);
+    let inner = framed_panel(frame, popup, t.playlist_picker_title, t.playlist_picker_hint, true, p);
+    let rows = Layout::vertical([
+        Constraint::Length(2), Constraint::Length(u16::from(picker.busy)),
+        Constraint::Min(0), Constraint::Length(if picker.error.is_some() { 3 } else { 0 }),
+    ]).split(inner);
+    frame.render_widget(Paragraph::new(format!("{} — {}", picker.track.artist, picker.track.title)), rows[0]);
+    if picker.busy { frame.render_widget(Paragraph::new(t.buffering), rows[1]); }
+    if picker.playlists.is_empty() && !picker.busy {
+        frame.render_widget(Paragraph::new(t.playlist_picker_empty), rows[2]);
+    } else {
+        let items: Vec<ListItem> = picker.playlists.iter().map(|playlist|
+            ListItem::new(format!("{} · {}", playlist.title, app.lang.tracks(playlist.track_count)))
+        ).collect();
+        let list = List::new(items).highlight_symbol("› ").highlight_style(Style::default().fg(p.accent).add_modifier(Modifier::BOLD));
+        let mut state = ListState::default().with_selected(Some(picker.selected));
+        frame.render_stateful_widget(list, rows[2], &mut state);
+    }
+    if let Some(error) = &picker.error {
+        frame.render_widget(Paragraph::new(error.as_str()).wrap(ratatui::widgets::Wrap { trim: false }), rows[3]);
+    }
+}
+
 fn draw_playlist_dialog(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let Some(dialog) = &app.playlist_dialog else { return };
     let t = app.lang.t();
@@ -500,7 +545,7 @@ fn draw_playlist_dialog(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let height = area.height.min(8);
     let popup = Rect::new(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height);
     frame.render_widget(Clear, popup);
-    let inner = framed_panel(frame, popup, t.link_title, t.link_hint, true, p);
+    let inner = framed_panel(frame, popup, t.playlist_create_title, t.playlist_create_hint, true, p);
     let input_width = usize::from(inner.width.saturating_sub(2));
     let input: String = dialog.input.chars().rev().take(input_width).collect::<Vec<_>>().into_iter().rev().collect();
     let mut lines = vec![
@@ -774,7 +819,7 @@ mod tests {
                 assert_eq!(buf[(area.x, y)].symbol(), "╰");
                 assert_eq!(buf[(area.x + width - 1, y)].symbol(), "╯");
                 let footer: String = (area.x..area.x + width).map(|x| buf[(x, y)].symbol()).collect();
-                for key in ["W", "u", "O", "↑↓", "⏎"] { assert!(footer.contains(key), "missing {key} at width {width}: {footer}"); }
+                assert!(footer.contains(lang.t().hint_track_actions[0]), "missing labeled playlist action at width {width}: {footer}");
                 if width == 120 {
                     for hint in lang.t().hint_track_actions { assert!(footer.contains(hint), "missing {hint}"); }
                 }
@@ -796,6 +841,49 @@ mod tests {
             assert!(screen.contains("https://music.yandex.ru/track/123"));
             assert!(screen.contains(lang.t().link_hint));
             for (w, h) in [(1, 1), (10, 5), (40, 12)] { render(&a, w, h); }
+        }
+    }
+
+    #[test]
+    fn playlist_picker_is_localized_and_survives_tiny_terminals() {
+        let mut a = app();
+        press_wait(&mut a, KeyCode::Char('l'));
+        a.focus = crate::app::Focus::List;
+        press_wait(&mut a, KeyCode::Char('P'));
+        for lang in [Lang::Ru, Lang::En, Lang::Ja] {
+            a.lang = lang;
+            let screen = render(&a, 130, 40);
+            let visible: String = screen.chars().filter(|c| !c.is_whitespace()).collect();
+            let title: String = lang.t().playlist_picker_title.chars().filter(|c| !c.is_whitespace()).collect();
+            assert!(visible.contains(&title));
+            assert!(screen.contains("N"));
+            for (w, h) in [(1, 1), (10, 5), (40, 12)] { render(&a, w, h); }
+        }
+    }
+
+    #[test]
+    fn playlist_border_hints_keep_action_labels_at_different_widths() {
+        let mut a = app();
+        for lang in [Lang::Ru, Lang::En, Lang::Ja] {
+            a.lang = lang;
+            for (list, compact) in [
+                (crate::app::ListKind::Playlists, lang.t().hint_playlists_compact),
+                (crate::app::ListKind::Playlist("test".into()), lang.t().hint_playlist_tracks_compact),
+            ] {
+                a.list = list;
+                for width in [60, 80, 140] {
+                    let mut terminal = Terminal::new(TestBackend::new(width, 14)).unwrap();
+                    terminal.draw(|frame| super::draw_list(frame, frame.area(), &a, &PALETTE)).unwrap();
+                    let buffer = terminal.backend().buffer();
+                    let border: String = (0..width).map(|x| buffer[(x, 13)].symbol()).collect();
+                    let action = compact.split(" · ").next().unwrap();
+                    // Wide Japanese glyphs occupy a trailing blank buffer cell.
+                    let visible: String = border.chars().filter(|c| !c.is_whitespace()).collect();
+                    let expected: String = action.chars().filter(|c| !c.is_whitespace()).collect();
+                    assert!(visible.contains(&expected), "missing labeled action {action:?}: {border}");
+                    assert!(!border.contains("↑↓ · ⏎"), "unlabeled keys: {border}");
+                }
+            }
         }
     }
 

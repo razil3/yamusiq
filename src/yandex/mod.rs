@@ -289,34 +289,55 @@ impl MusicService for YandexService {
     }
 
     fn playlist_create(&mut self, title: &str) -> Result<Playlist> {
-        let res = self.client.post_form(&format!("/users/{}/playlists", self.uid), &[
+        let res = self.client.post_form(&format!("/users/{}/playlists/create", self.uid), &[
             ("title", title),
-            ("decoration", "true"),
+            ("visibility", "private"),
         ])?;
-        let first = res.get(0).and_then(Value::as_object).context("no playlist in response")?;
-        let kind = first.get("kind").and_then(Value::as_i64).context("no kind")?;
-        let title = first.get("title").and_then(Value::as_str).context("no title")?.to_string();
-        let track_count = first.get("trackCount").and_then(Value::as_u64).unwrap_or(0) as usize;
-        Ok(Playlist {
-            id: format!("{}:{kind}", self.uid),
-            title,
-            track_count,
-        })
+        parse::playlist(&res, self.uid).context("playlist/create: invalid playlist")
+    }
+
+    fn playlist_add_track(&mut self, playlist_id: &str, track: &Track) -> Result<()> {
+        let (owner, kind) = playlist_id.split_once(':').context("bad playlist id")?;
+        anyhow::ensure!(owner.parse::<u64>()? == self.uid, "playlist belongs to another account");
+        let album = match &track.album_id {
+            Some(id) => id.clone(),
+            None => self.track(&track.id)?.and_then(|t| t.album_id).context("track has no album id")?,
+        };
+        let path = format!("/users/{owner}/playlists/{kind}");
+        let playlist = self.client.get(&path, &[])?;
+        let revision = playlist.get("revision").and_then(Value::as_u64).context("playlist: no revision")?.to_string();
+        let at = playlist.get("trackCount").and_then(Value::as_u64)
+            .or_else(|| playlist.get("tracks").and_then(Value::as_array).map(|t| t.len() as u64))
+            .context("playlist: no track count")?;
+        let diff = serde_json::json!([{"op": "insert", "at": at, "tracks": [{"id": track.id, "albumId": album}]}]).to_string();
+        self.client.post_form(&format!("{path}/change"), &[
+            ("kind", kind), ("revision", &revision), ("diff", &diff),
+        ])?;
+        Ok(())
     }
 
     fn playlist_remove_track(&mut self, playlist_id: &str, track_id: &str) -> Result<()> {
         let Some((owner, kind)) = playlist_id.split_once(':') else { bail!("bad playlist id {playlist_id}") };
-        self.client.post_form(&format!("/users/{owner}/playlists/{kind}/tracks/remove"), &[
-            ("tracks[from]", track_id),
+        let path = format!("/users/{owner}/playlists/{kind}");
+        let playlist = self.client.get(&path, &[])?;
+        let revision = playlist.get("revision").and_then(Value::as_u64).context("playlist: no revision")?.to_string();
+        let tracks = playlist.get("tracks").and_then(Value::as_array).context("playlist: no tracks")?;
+        let index = tracks.iter().position(|item| {
+            item.get("id").and_then(parse::id_str).as_deref() == Some(track_id)
+                || item.pointer("/track/id").and_then(parse::id_str).as_deref() == Some(track_id)
+        }).context("track is no longer in playlist")?;
+        let diff = serde_json::json!([{"op": "delete", "from": index, "to": index + 1}]).to_string();
+        self.client.post_form(&format!("{path}/change"), &[
+            ("kind", kind),
+            ("revision", &revision),
+            ("diff", &diff),
         ])?;
         Ok(())
     }
 
     fn playlist_delete(&mut self, playlist_id: &str) -> Result<()> {
         let Some((owner, kind)) = playlist_id.split_once(':') else { bail!("bad playlist id {playlist_id}") };
-        self.client.post_form(&format!("/users/{owner}/playlists/{kind}/delete"), &[
-            ("revision", "0"),
-        ])?;
+        self.client.post_form(&format!("/users/{owner}/playlists/{kind}/delete"), &[])?;
         Ok(())
     }
 
@@ -502,6 +523,79 @@ impl YandexService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playlist_mutation_http_contract() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for step in 0..6 {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader = BufReader::new(socket.try_clone().unwrap());
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                let expected = match step {
+                    0 => "POST /users/1/playlists/create ",
+                    1 => "GET /users/1/playlists/42 ",
+                    2 => "POST /users/1/playlists/42/change ",
+                    3 => "GET /users/1/playlists/42 ",
+                    4 => "POST /users/1/playlists/42/change ",
+                    _ => "POST /users/1/playlists/42/delete ",
+                };
+                assert!(request.starts_with(expected), "unexpected request: {request}");
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" { break; }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let fields: HashMap<String, String> = url::form_urlencoded::parse(&body).into_owned().collect();
+                let result = match step {
+                    0 => {
+                        assert_eq!(fields.get("title").map(String::as_str), Some("Мой плейлист"));
+                        assert_eq!(fields.get("visibility").map(String::as_str), Some("private"));
+                        serde_json::json!({"kind": 42, "title": "Мой плейлист", "trackCount": 2})
+                    }
+                    1 => serde_json::json!({"revision": 7, "tracks": [{"id": "8"}, {"id": "9"}]}),
+                    2 => {
+                        assert_eq!(fields.get("kind").map(String::as_str), Some("42"));
+                        assert_eq!(fields.get("revision").map(String::as_str), Some("7"));
+                        assert_eq!(serde_json::from_str::<Value>(&fields["diff"]).unwrap(), serde_json::json!([{"op":"delete", "from":1, "to":2}]));
+                        serde_json::json!({"revision":8})
+                    }
+                    3 => serde_json::json!({"revision": 8, "trackCount": 1}),
+                    4 => {
+                        assert_eq!(fields.get("revision").map(String::as_str), Some("8"));
+                        assert_eq!(fields.get("kind").map(String::as_str), Some("42"));
+                        assert_eq!(serde_json::from_str::<Value>(&fields["diff"]).unwrap(),
+                            serde_json::json!([{"op":"insert", "at":1, "tracks":[{"id":"9", "albumId":"7"}]}]));
+                        serde_json::json!({"revision":9})
+                    }
+                    _ => serde_json::json!("ok"),
+                };
+                let body = serde_json::json!({"result": result}).to_string();
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let mut service = YandexService { client: Client::for_test(base), uid: 1, name: "test".into(), liked: Arc::default() };
+        let playlist = service.playlist_create("Мой плейлист").unwrap();
+        assert_eq!(playlist.id, "1:42");
+        service.playlist_remove_track(&playlist.id, "9").unwrap();
+        let track = parse::track(&serde_json::json!({"id": "9", "title": "Track", "albums": [{"id": "7"}]})).unwrap();
+        assert!(service.playlist_add_track("2:42", &track).is_err(), "must not edit another owner's playlist");
+        service.playlist_add_track(&playlist.id, &track).unwrap();
+        service.playlist_delete(&playlist.id).unwrap();
+        server.join().unwrap();
+    }
 
     /// The service moves to a worker thread in 1.1.0, which only compiles if the
     /// whole value is `Send`. This test is the compile-time check for that:

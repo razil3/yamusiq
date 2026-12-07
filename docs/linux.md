@@ -48,7 +48,7 @@ symlink its launcher into your PATH. Do not copy the launcher on its own:
 
 ```sh
 mkdir -p ~/.local/opt/yamusiq ~/.local/bin
-tar -xzf yamusiq-1.3.1-linux-arm64.tar.gz -C ~/.local/opt/yamusiq
+tar -xzf yamusiq-1.4.0-linux-arm64.tar.gz -C ~/.local/opt/yamusiq
 ln -s ~/.local/opt/yamusiq/yamusiq ~/.local/bin/yamusiq
 yamusiq --version
 yamusiq

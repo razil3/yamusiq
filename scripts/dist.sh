@@ -6,7 +6,7 @@
 #
 # Archive naming rule (shared with dist-linux.sh and install.sh):
 #   yamusiq-<version>-<os>-<arch>.tar.gz, e.g.
-#   yamusiq-1.3.1-macos-arm64.tar.gz / yamusiq-1.3.1-linux-amd64.tar.gz.
+#   yamusiq-1.4.0-macos-arm64.tar.gz / yamusiq-1.4.0-linux-amd64.tar.gz.
 set -eu
 . "$(dirname "$0")/macos-common.sh"
 smoke=false

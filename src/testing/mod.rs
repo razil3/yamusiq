@@ -80,7 +80,7 @@ pub struct LikesLog {
 pub struct FakeService {
     tracks: Arc<Mutex<Vec<Track>>>,
     /// Playlists with their member track ids.
-    playlists: Vec<(Playlist, Vec<String>)>,
+    playlists: Arc<Mutex<Vec<(Playlist, Vec<String>)>>>,
     park: Park,
     reject_likes: bool,
     stream_park: Option<Park>,
@@ -132,7 +132,7 @@ impl Default for FakeService {
             pl("p2", "Фокус", &["6", "7", "4", "5"]),
             pl("p3", "По-русски", &["11", "12", "13", "14"]),
         ];
-        Self { tracks: Arc::new(Mutex::new(tracks)), playlists, park: Park::default(), reject_likes: false, stream_park: None, action_park: None, radio: Arc::default(), likes_log: Arc::default(), home_fail: Arc::default() }
+        Self { tracks: Arc::new(Mutex::new(tracks)), playlists: Arc::new(Mutex::new(playlists)), park: Park::default(), reject_likes: false, stream_park: None, action_park: None, radio: Arc::default(), likes_log: Arc::default(), home_fail: Arc::default() }
     }
 }
 
@@ -186,19 +186,21 @@ impl MusicService for FakeService {
     fn home_playlists(&self) -> Result<Vec<crate::home::Recommendation>> {
         self.park.pass(GATE_TIMEOUT);
         if self.home_fail.load(Ordering::SeqCst) { bail!("test home unavailable"); }
-        Ok(crate::home::Kind::ALL.into_iter().zip(self.playlists.iter().cycle()).map(|(kind, (p, _))| {
+        let playlists = self.playlists.lock().unwrap();
+        Ok(crate::home::Kind::ALL.into_iter().zip(playlists.iter().cycle()).map(|(kind, (p, _))| {
             crate::home::Recommendation { kind, playlist: p.clone(), cover_uri: None }
         }).collect())
     }
 
     fn playlists(&self) -> Result<Vec<Playlist>> {
         self.park.pass(GATE_TIMEOUT);
-        Ok(self.playlists.iter().map(|(p, _)| p.clone()).collect())
+        Ok(self.playlists.lock().unwrap().iter().map(|(p, _)| p.clone()).collect())
     }
 
     fn playlist_tracks(&self, playlist_id: &str) -> Result<Vec<Track>> {
         self.park.pass(GATE_TIMEOUT);
-        let Some((_, ids)) = self.playlists.iter().find(|(p, _)| p.id == playlist_id) else {
+        let playlists = self.playlists.lock().unwrap();
+        let Some((_, ids)) = playlists.iter().find(|(p, _)| p.id == playlist_id) else {
             bail!("unknown playlist {playlist_id}");
         };
         Ok(ids
@@ -209,28 +211,41 @@ impl MusicService for FakeService {
 
     fn playlist_create(&mut self, title: &str) -> Result<Playlist> {
         self.park.pass(GATE_TIMEOUT);
-        let id = format!("fake:{}", self.playlists.len() + 1);
+        let mut playlists = self.playlists.lock().unwrap();
+        let id = format!("fake:{}", playlists.len() + 1);
         let playlist = Playlist {
             id: id.clone(),
             title: title.to_string(),
             track_count: 0,
         };
-        self.playlists.push((playlist.clone(), Vec::new()));
+        playlists.push((playlist.clone(), Vec::new()));
         Ok(playlist)
+    }
+
+    fn playlist_add_track(&mut self, playlist_id: &str, track: &Track) -> Result<()> {
+        self.park.pass(GATE_TIMEOUT);
+        let mut playlists = self.playlists.lock().unwrap();
+        let (playlist, ids) = playlists.iter_mut().find(|(p, _)| p.id == playlist_id)
+            .ok_or_else(|| anyhow::anyhow!("unknown playlist {playlist_id}"))?;
+        ids.push(track.id.clone());
+        playlist.track_count = ids.len();
+        Ok(())
     }
 
     fn playlist_remove_track(&mut self, playlist_id: &str, track_id: &str) -> Result<()> {
         self.park.pass(GATE_TIMEOUT);
-        let Some((_, ids)) = self.playlists.iter_mut().find(|(p, _)| p.id == playlist_id) else {
+        let mut playlists = self.playlists.lock().unwrap();
+        let Some((playlist, ids)) = playlists.iter_mut().find(|(p, _)| p.id == playlist_id) else {
             bail!("unknown playlist {playlist_id}");
         };
-        ids.retain(|id| id != track_id);
+        if let Some(index) = ids.iter().position(|id| id == track_id) { ids.remove(index); }
+        playlist.track_count = ids.len();
         Ok(())
     }
 
     fn playlist_delete(&mut self, playlist_id: &str) -> Result<()> {
         self.park.pass(GATE_TIMEOUT);
-        self.playlists.retain(|(p, _)| p.id != playlist_id);
+        self.playlists.lock().unwrap().retain(|(p, _)| p.id != playlist_id);
         Ok(())
     }
 

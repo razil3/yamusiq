@@ -32,6 +32,9 @@ pub enum Job {
     Cached,
     Playlists,
     HomePlaylists,
+    PlaylistTargets { request: u64 },
+    PlaylistAddTrack { request: u64, playlist: crate::model::Playlist, track: Track },
+    PlaylistCreateWithTrack { request: u64, title: String, track: Track },
     PlaylistTracks { id: String, title: String, personal: Option<crate::home::Kind> },
     /// Create a new playlist with the given title.
     PlaylistCreate { title: String },
@@ -81,12 +84,19 @@ impl Job {
         }
     }
 
-    fn cancellable(&self) -> bool { !matches!(self, Self::Like { .. } | Self::Feedback { .. }) }
+    fn cancellable(&self) -> bool {
+        !matches!(self, Self::Like { .. } | Self::Feedback { .. } | Self::PlaylistCreate { .. }
+            | Self::PlaylistRemoveTrack { .. } | Self::PlaylistDelete { .. }
+            | Self::PlaylistAddTrack { .. } | Self::PlaylistCreateWithTrack { .. })
+    }
 
     // Supersession is local to a task category. Opening a list must never
     // discard playback, a like acknowledgement or a download link.
-    fn lane(&self) -> String {
+    fn lane(&self, serial: u64) -> String {
         match self {
+            Self::PlaylistCreate { .. } | Self::PlaylistRemoveTrack { .. } | Self::PlaylistDelete { .. }
+            | Self::PlaylistAddTrack { .. } | Self::PlaylistCreateWithTrack { .. } => format!("playlist-mutation:{serial}"),
+            Self::PlaylistTargets { .. } => "playlist-targets".into(),
             Self::LikesMore { cursor } => format!("likes-page:{}", cursor.id),
             Self::RadioMore { .. } => "radio-more".into(),
             Self::RadioNext { .. } => "radio-next".into(),
@@ -124,7 +134,6 @@ pub enum Outcome {
     Playlists(Vec<crate::model::Playlist>),
     HomePlaylists(Vec<crate::home::Recommendation>),
     Playlist(crate::model::Playlist),
-    Bool(bool),
     /// A playable source, or none when the backend has no audio for the track.
     Stream(Option<crate::model::Stream>),
     Lyrics(Option<crate::model::Lyrics>),
@@ -186,7 +195,7 @@ impl Worker {
     pub fn post(&mut self, job: Job) -> u64 {
         let serial = self.next_serial;
         self.next_serial += 1;
-        let lane = job.lane();
+        let lane = job.lane(serial);
         self.forget(&lane);
         let context = RequestContext::default();
         self.contexts.insert(lane.clone(), context.clone());
@@ -260,7 +269,7 @@ impl Worker {
         loop {
             match self.failures.pop_front().map(Ok).unwrap_or_else(|| self.done.try_recv()) {
                 Ok(done) => {
-                    let lane = done.job.lane();
+                    let lane = done.job.lane(done.serial);
                     let current = self.inflight.get(&lane).is_some_and(|(serial, _)| *serial == done.serial);
                     if !current {
                         continue; // overtaken while in flight
@@ -299,17 +308,30 @@ fn run(service: &mut dyn MusicService, job: &Job, context: &RequestContext) -> a
         Job::Likes => Outcome::LikesPage(service.likes_page(None, 0, context)?),
         Job::LikesMore { cursor } => Outcome::LikesPage(service.likes_page(Some(&cursor.refs), cursor.next, context)?),
         Job::Cached => Outcome::Tracks(service.cached()?),
-        Job::Playlists => Outcome::Playlists(service.playlists()?),
+        Job::Playlists | Job::PlaylistTargets { .. } => Outcome::Playlists(service.playlists()?),
+        Job::PlaylistAddTrack { playlist, track, .. } => {
+            service.playlist_add_track(&playlist.id, track)?;
+            let mut playlist = playlist.clone();
+            playlist.track_count += 1;
+            Outcome::Playlist(playlist)
+        }
+        Job::PlaylistCreateWithTrack { title, track, .. } => {
+            let mut playlist = service.playlist_create(title)?;
+            service.playlist_add_track(&playlist.id, track).map_err(|error|
+                anyhow::anyhow!("playlist «{}» ({}) was created, but adding the track failed: {error:#}", playlist.title, playlist.id))?;
+            playlist.track_count += 1;
+            Outcome::Playlist(playlist)
+        }
         Job::HomePlaylists => Outcome::HomePlaylists(service.home_playlists()?),
         Job::PlaylistTracks { id, .. } => Outcome::Tracks(service.playlist_tracks(id)?),
         Job::PlaylistCreate { title } => Outcome::Playlist(service.playlist_create(title)?),
         Job::PlaylistRemoveTrack { playlist_id, track_id } => {
             service.playlist_remove_track(playlist_id, track_id)?;
-            Outcome::Bool(true)
+            Outcome::Ack
         }
         Job::PlaylistDelete { id } => {
             service.playlist_delete(id)?;
-            Outcome::Bool(true)
+            Outcome::Ack
         }
         Job::Search { query, search_type } => Outcome::Tracks(service.search(query, *search_type)?),
         Job::LocalScan { root } => Outcome::Tracks(crate::local::scan(root)),

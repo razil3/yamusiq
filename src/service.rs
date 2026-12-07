@@ -34,6 +34,10 @@ pub trait MusicService: Send {
     fn playlist_tracks(&self, playlist_id: &str) -> Result<Vec<Track>>;
     /// Create a new playlist with the given title. Returns the created playlist.
     fn playlist_create(&mut self, title: &str) -> Result<Playlist>;
+    /// Append a catalogue track to an owned playlist.
+    fn playlist_add_track(&mut self, _playlist_id: &str, _track: &Track) -> Result<()> {
+        anyhow::bail!("playlist editing is unavailable")
+    }
     /// Remove a track from a playlist.
     fn playlist_remove_track(&mut self, playlist_id: &str, track_id: &str) -> Result<()>;
     /// Remove an entire playlist.
