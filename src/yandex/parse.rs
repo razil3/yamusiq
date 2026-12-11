@@ -7,7 +7,7 @@ use md5::{Digest, Md5};
 use serde_json::Value;
 use sha2::Sha256;
 
-use crate::model::{Playlist, Stream, Track};
+use crate::model::{Artist, Album, Playlist, SearchResults, Stream, Track};
 
 /// Key used by the official clients to sign lyrics requests.
 const LYRICS_SIGN_KEY: &[u8] = b"p93jhgh689SBReK6ghtw62";
@@ -122,6 +122,55 @@ pub fn home_playlists(result: &Value, owner: u64) -> Vec<crate::home::Recommenda
     found
 }
 
+/// `/search?type=artist` results → Artist.
+pub fn artist(v: &Value) -> Option<Artist> {
+    let id = id_str(v.get("id")?)?;
+    let name = v.get("name")?.as_str()?.to_string();
+    let cover_uri = v.get("cover").and_then(|c| c.get("uri")?.as_str())
+        .filter(|s| !s.is_empty()).map(str::to_owned);
+    Some(Artist { id, name, cover_uri })
+}
+
+/// `/search?type=album` results → Album.
+pub fn album(v: &Value) -> Option<Album> {
+    let id = id_str(v.get("id")?)?;
+    let title = v.get("title")?.as_str()?.to_string();
+    let artist = v.get("artists").and_then(Value::as_array).map(|a| {
+        a.iter().filter_map(|x| x.get("name")?.as_str()).collect::<Vec<_>>().join(", ")
+    }).unwrap_or_else(|| "—".into());
+    let year = v.get("year").and_then(Value::as_u64).unwrap_or(0) as u16;
+    let track_count = v.get("trackCount").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let cover_uri = v.get("coverUri").and_then(Value::as_str).filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Some(Album { id, title, artist, year, track_count, cover_uri })
+}
+
+/// Parse a search response for a given type.
+pub fn search_results(result: &Value, search_type: crate::model::SearchType) -> SearchResults {
+    match search_type {
+        crate::model::SearchType::Tracks => {
+            let items = result.pointer("/tracks/results")
+                .and_then(Value::as_array).cloned().unwrap_or_default();
+            SearchResults::Tracks(tracks(&items))
+        }
+        crate::model::SearchType::Artists => {
+            let items = result.pointer("/artists/results")
+                .and_then(Value::as_array).cloned().unwrap_or_default();
+            SearchResults::Artists(items.into_iter().filter_map(|v| artist(&v)).collect())
+        }
+        crate::model::SearchType::Albums => {
+            let items = result.pointer("/albums/results")
+                .and_then(Value::as_array).cloned().unwrap_or_default();
+            SearchResults::Albums(items.into_iter().filter_map(|v| album(&v)).collect())
+        }
+        crate::model::SearchType::Playlists => {
+            let items = result.pointer("/playlists/results")
+                .and_then(Value::as_array).cloned().unwrap_or_default();
+            SearchResults::Playlists(items.into_iter().filter_map(|v| playlist(&v, 0)).collect())
+        }
+    }
+}
+
 /// Lyrics request signature: base64(HMAC-SHA256(key, "{track_id}{timestamp}")).
 pub fn lyrics_sign(track_id: &str, timestamp: u64) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(LYRICS_SIGN_KEY).expect("HMAC accepts any key length");
@@ -181,7 +230,7 @@ pub fn direct_link(d: &DownloadInfo) -> String {
     format!("https://{}/get-mp3/{hex}/{}/{path}", d.host, d.ts)
 }
 
-/// Picks the best MP3 variant from `/tracks/{id}/download-info`, falling back
+/// `/tracks/{id}/download-info` picks the best MP3 variant, falling back
 /// to AAC; returns its `downloadInfoUrl`, codec and bitrate.
 pub fn best_download_info(result: &Value) -> Option<(String, String, u32)> {
     let items = result.as_array()?;

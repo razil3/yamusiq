@@ -211,12 +211,15 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let focused = app.focus == Focus::List;
     let playlists = matches!(app.list, crate::app::ListKind::Playlists);
     let in_playlist = app.is_playlist_view();
+    let is_search = matches!(app.list, crate::app::ListKind::Search(_, _));
     let hint = if playlists {
         t.hint_list_playlists
     } else if in_playlist {
         t.hint_playlist_tracks
     } else if matches!(app.list, crate::app::ListKind::Artist(_) | crate::app::ListKind::ArtistAll(_)) {
         t.hint_list_artist
+    } else if is_search {
+        t.hint_list_search
     } else {
         t.hint_list
     };
@@ -274,8 +277,12 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     }
 
     // Quiet column header.
-    let left = format!("   №  {}", if playlists { t.tbl_playlist } else { t.tbl_track });
-    let right = if playlists { String::new() } else { format!("♥  {:>5}", t.tbl_time) };
+    let is_search = matches!(app.list, crate::app::ListKind::Search(_, _));
+    let search_type = if is_search {
+        if let crate::app::ListKind::Search(_, st) = &app.list { Some(*st) } else { None }
+    } else { None };
+    let left = format!("   №  {}", if playlists { t.tbl_playlist } else if search_type == Some(crate::model::SearchType::Artists) { t.tbl_artist } else if search_type == Some(crate::model::SearchType::Albums) { t.tbl_album } else { t.tbl_track });
+    let right = if playlists || search_type.is_some() { String::new() } else { format!("♥  {:>5}", t.tbl_time) };
     let pad = usize::from(inner.width).saturating_sub(text_width(&left) + text_width(&right));
     let head = Line::from(Span::styled(format!("{left}{}{right}", " ".repeat(pad)), Style::default().fg(p.muted)));
     frame.render_widget(Paragraph::new(head), Rect { height: 1, ..inner });
@@ -318,6 +325,15 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
                     Span::styled(flags, Style::default().fg(p.text)),
                     Span::styled(dur, Style::default().fg(p.muted)),
                 ]))
+            }
+            Entry::Artist(a) => {
+                let line = format!("{:>2}  {} · {}", i + 1, a.name, t.tbl_artist);
+                ListItem::new(Line::from(Span::styled(line, Style::default().fg(p.text))))
+            }
+            Entry::Album(a) => {
+                let year_str = if a.year > 0 { format!(" ({})", a.year) } else { String::new() };
+                let line = format!("{:>2}  {} — {}{} · {}", i + 1, a.artist, a.title, year_str, t.tbl_album);
+                ListItem::new(Line::from(Span::styled(line, Style::default().fg(p.text))))
             }
             Entry::Playlist(pl) => ListItem::new(Line::from(vec![
                 Span::styled(format!("{:>2}  ", i + 1), Style::default().fg(p.muted)),

@@ -7,7 +7,7 @@
 
 use anyhow::{bail, Result};
 
-use crate::model::{Lyrics, Playlist, Quality, SearchType, Stream, Track};
+use crate::model::{Lyrics, Playlist, Quality, SearchResults, SearchType, Stream, Track};
 use crate::service::MusicService;
 
 /// How the player reaches its catalogue.
@@ -78,7 +78,7 @@ impl OfflineService {
 impl MusicService for OfflineService {
     fn name(&self) -> &str { &self.name }
 
-    fn search(&self, _query: &str, _search_type: SearchType) -> Result<Vec<Track>> { bail!(NO_NETWORK) }
+    fn search(&self, _query: &str, _search_type: SearchType) -> Result<SearchResults> { bail!(NO_NETWORK) }
     fn playlists(&self) -> Result<Vec<Playlist>> { bail!(NO_NETWORK) }
     fn playlist_tracks(&self, _playlist_id: &str) -> Result<Vec<Track>> { bail!(NO_NETWORK) }
     fn playlist_create(&mut self, _title: &str) -> Result<Playlist> { bail!(NO_NETWORK) }
@@ -112,7 +112,7 @@ impl LocalService {
 impl MusicService for LocalService {
     fn name(&self) -> &str { &self.name }
 
-    fn search(&self, _query: &str, _search_type: SearchType) -> Result<Vec<Track>> { bail!("local mode — no network search") }
+    fn search(&self, _query: &str, _search_type: SearchType) -> Result<SearchResults> { bail!("local mode — no network search") }
     fn playlists(&self) -> Result<Vec<Playlist>> { bail!("local mode — no playlists") }
     fn playlist_tracks(&self, _playlist_id: &str) -> Result<Vec<Track>> { bail!("local mode — no playlists") }
     fn playlist_create(&mut self, _title: &str) -> Result<Playlist> { bail!("local mode — no playlist creation") }

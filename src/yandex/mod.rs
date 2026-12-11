@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
-use crate::model::{Lyrics, Playlist, Quality, SearchType, Stream, Track};
+use crate::model::{Lyrics, Playlist, Quality, SearchResults, SearchType, Stream, Track};
 use crate::service::{normalize, MusicService, RequestContext};
 use client::Client;
 
@@ -202,6 +202,7 @@ impl YandexService {
         let first = normalize(artist.split(", ").next().unwrap_or(artist));
         Ok(self
             .search(artist, SearchType::Tracks)?
+            .into_tracks()
             .into_iter()
             .filter(|t| {
                 let a = normalize(&t.artist);
@@ -222,10 +223,15 @@ impl MusicService for YandexService {
         &self.name
     }
 
-    fn search(&self, query: &str, search_type: SearchType) -> Result<Vec<Track>> {
+    fn search(&self, query: &str, search_type: SearchType) -> Result<SearchResults> {
         let q = query.trim();
         if q.is_empty() {
-            return Ok(Vec::new());
+            return Ok(match search_type {
+                SearchType::Tracks => SearchResults::Tracks(Vec::new()),
+                SearchType::Artists => SearchResults::Artists(Vec::new()),
+                SearchType::Albums => SearchResults::Albums(Vec::new()),
+                SearchType::Playlists => SearchResults::Playlists(Vec::new()),
+            });
         }
         let res = self.client.get("/search", &[
             ("text", q),
@@ -233,23 +239,7 @@ impl MusicService for YandexService {
             ("page", "0"),
             ("nocorrect", "false"),
         ])?;
-        let items = match search_type {
-            SearchType::Tracks => res.pointer("/tracks/results")
-                .and_then(Value::as_array).cloned().unwrap_or_default(),
-            SearchType::Artists => {
-                // Artists have no track data; return empty.
-                Vec::new()
-            }
-            SearchType::Albums => {
-                // Albums have no track data; return empty.
-                Vec::new()
-            }
-            SearchType::Playlists => {
-                // Playlist search returns playlist objects; return empty.
-                Vec::new()
-            }
-        };
-        Ok(self.mark(parse::tracks(&items)))
+        Ok(parse::search_results(&res, search_type))
     }
 
     fn home_playlists(&self) -> Result<Vec<crate::home::Recommendation>> {
@@ -879,8 +869,9 @@ mod live {
         let s = service();
         println!("account: {}", s.name());
         let found = s.search("Кино группа крови", SearchType::Tracks).unwrap();
-        println!("search: {} tracks, first: {:?}", found.len(), found.first().map(|t| (&t.artist, &t.title)));
-        assert!(!found.is_empty());
+        let tracks = found.into_tracks();
+        println!("search: {} tracks, first: {:?}", tracks.len(), tracks.first().map(|t| (&t.artist, &t.title)));
+        assert!(!tracks.is_empty());
         let wave = s.my_wave().unwrap();
         println!("wave: {} tracks", wave.len());
         let likes = s.likes().unwrap();
@@ -900,7 +891,7 @@ mod live {
         use std::time::Instant;
         let s = service();
         let t0 = Instant::now();
-        let t = s.search("Кино группа крови", SearchType::Tracks).unwrap().into_iter().next().expect("a track");
+        let t = s.search("Кино группа крови", SearchType::Tracks).unwrap().into_tracks().into_iter().next().expect("a track");
         println!("search: {:?}", t0.elapsed());
         let t1 = Instant::now();
         let stream = s.stream(&t.id, Quality::Lossless).unwrap().expect("stream");
@@ -960,7 +951,7 @@ mod live {
     fn live_lossless_availability() {
         let s = service();
         let mut lossy = 0;
-        for t in s.search("Кино группа крови", SearchType::Tracks).unwrap().into_iter().take(6) {
+        for t in s.search("Кино группа крови", SearchType::Tracks).unwrap().into_tracks().into_iter().take(6) {
             let st = s.stream(&t.id, Quality::Lossless).unwrap().expect("stream");
             if !st.is_lossless() {
                 lossy += 1;
@@ -980,7 +971,7 @@ mod live {
         use std::process::Command;
         use std::time::{Duration, Instant};
         let s = service();
-        let t = s.search("Кино группа крови", SearchType::Tracks).unwrap().into_iter().next().expect("a track");
+        let t = s.search("Кино группа крови", SearchType::Tracks).unwrap().into_tracks().into_iter().next().expect("a track");
         let stream = s.stream(&t.id, Quality::Lossless).unwrap().expect("stream");
         let root = std::env::temp_dir().join(format!("yamusiq-live-lib-{}", std::process::id()));
         let mut lib = Library::open(root.clone());
@@ -1040,7 +1031,7 @@ mod live {
     #[ignore]
     fn live_stream_and_lyrics() {
         let s = service();
-        let t = s.search("Кино группа крови", SearchType::Tracks).unwrap().into_iter().next().expect("a track");
+        let t = s.search("Кино группа крови", SearchType::Tracks).unwrap().into_tracks().into_iter().next().expect("a track");
         let stream = s.stream(&t.id, Quality::Lossless).unwrap().expect("stream");
         println!("stream: {} ({})", stream.label(), if stream.url.starts_with("https://") { "signed link, hidden" } else { "unexpected" });
         let popular = s.artist_tracks(&t, false).unwrap();

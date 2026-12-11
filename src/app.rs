@@ -9,7 +9,8 @@ use ratatui::style::Color;
 use crate::i18n::{fill, latin_key, Lang};
 use crate::library::{human_size, Finished, Library};
 use crate::sync::Sync;
-use crate::model::{Lyrics, Playlist, Quality, SearchType, Track};
+use crate::model::{Lyrics, Playlist, Quality, SearchResults, SearchType, Track};
+use crate::model::{Artist, Album};
 use crate::player::{Player, PlayerState};
 use crate::net::{Job, Outcome, Worker};
 use crate::radio::{self, EventKind};
@@ -121,6 +122,8 @@ pub enum Focus {
 pub enum Entry {
     Track(Track),
     Playlist(Playlist),
+    Artist(Artist),
+    Album(Album),
 }
 
 /// What the centre list currently shows; translated at render time.
@@ -133,7 +136,7 @@ pub enum ListKind {
     Cache,
     Local,
     Playlists,
-    Search(String),
+    Search(String, SearchType),
     TrackWave(String),
     Playlist(String),
     HomePlaylist(crate::home::Kind),
@@ -153,7 +156,7 @@ impl ListKind {
             Self::Cache => t.list_cache.into(),
             Self::Local => t.list_local.into(),
             Self::Playlists => t.list_playlists.into(),
-            Self::Search(q) => fill(t.list_search, &[q]),
+            Self::Search(q, _) => fill(t.list_search, &[q]),
             Self::Playlist(n) => fill(t.list_playlist, &[n]),
             Self::HomePlaylist(kind) => fill(t.list_playlist, &[kind.title(lang)]),
             Self::Artist(n) => fill(t.list_artist, &[n]),
@@ -353,7 +356,7 @@ fn job_kind(job: &Job) -> ListKind {
         Job::Playlists => ListKind::Playlists,
         Job::HomePlaylists => ListKind::Overview,
         Job::PlaylistTracks { title, personal, .. } => personal.map_or_else(|| ListKind::Playlist(title.clone()), ListKind::HomePlaylist),
-        Job::Search { query, .. } => ListKind::Search(query.clone()),
+        Job::Search { query, search_type } => ListKind::Search(query.clone(), *search_type),
         Job::Artist { track, all } => {
             let name = track.artist.split(", ").next().unwrap_or(&track.artist).to_string();
             if *all { ListKind::ArtistAll(name) } else { ListKind::Artist(name) }
@@ -1153,6 +1156,12 @@ impl App {
                     self.await_job(Job::PlaylistTracks { id: p.id.clone(), title: p.title.clone(), personal: None });
                 }
                 Some(Entry::Track(_)) => self.play_from_list(),
+                Some(Entry::Artist(a)) => {
+                    self.await_job(Job::Artist { track: Track { id: a.id.clone(), title: a.name.clone(), artist: a.name.clone(), album: String::new(), duration_secs: 0, liked: false, cached: false, album_id: None, artist_id: Some(a.id.clone()), cover_uri: None }, all: false });
+                }
+                Some(Entry::Album(a)) => {
+                    self.await_job(Job::PlaylistTracks { id: a.id.clone(), title: format!("{} — {}", a.artist, a.title), personal: None });
+                }
                 None => {}
             },
         }
@@ -1231,12 +1240,11 @@ impl App {
 
     /// Entry point for a local-only start: scan the local folder if one exists.
     pub fn start_local(&mut self) {
-        if let Some(ref root) = self.local_root {
-            if root.is_dir() {
+        if let Some(ref root) = self.local_root
+            && root.is_dir() {
                 self.open_section(Section::Local);
                 return;
             }
-        }
         // No folder found — open the path dialog.
         self.open_path_dialog();
     }
@@ -1403,9 +1411,10 @@ impl App {
         if !self.is_playlist_view() { return None; }
         self.playlist_id.as_deref().or_else(|| {
             let (entries, selected) = self.playlist_parent.as_ref()?;
-            match entries.get(*selected)? {
-                Entry::Playlist(playlist) => Some(playlist.id.as_str()),
-                _ => None,
+            if let Entry::Playlist(playlist) = entries.get(*selected)? {
+                Some(playlist.id.as_str())
+            } else {
+                None
             }
         })
     }
@@ -1417,7 +1426,10 @@ impl App {
             self.status = Status::UnavailableOffline;
             return;
         }
-        let Some(Entry::Track(track)) = self.entries.get(self.selected) else { return };
+        let track = match self.entries.get(self.selected) {
+            Some(Entry::Track(t)) => t.clone(),
+            _ => return,
+        };
         let Some(playlist_id) = self.current_playlist_id() else { return };
         self.net.post(Job::PlaylistRemoveTrack { playlist_id: playlist_id.to_string(), track_id: track.id.clone() });
         self.status = Status::Loading(self.list.clone());
@@ -1425,7 +1437,10 @@ impl App {
 
     /// First `D` on a playlist list: sets pending deletion and shows confirmation.
     fn confirm_delete_playlist(&mut self) {
-        let Some(Entry::Playlist(p)) = self.entries.get(self.selected) else { return };
+        let p = match self.entries.get(self.selected) {
+            Some(Entry::Playlist(p)) => p.clone(),
+            _ => return,
+        };
         self.pending_playlist_delete = Some((p.id.clone(), Instant::now()));
         self.status = Status::PlaylistConfirmDelete(p.title.clone());
     }
@@ -1436,7 +1451,10 @@ impl App {
             self.status = Status::UnavailableOffline;
             return;
         }
-        let Some(Entry::Playlist(playlist)) = self.entries.get(self.selected) else { return };
+        let playlist = match self.entries.get(self.selected) {
+            Some(Entry::Playlist(p)) => p.clone(),
+            _ => return,
+        };
         let confirmed = self.pending_playlist_delete.as_ref().is_some_and(|(id, at)| {
             *id == playlist.id && at.elapsed() < Duration::from_secs(4)
         });
@@ -1594,7 +1612,7 @@ impl App {
                     self.net.cancel_list();
                     self.end_radio_track(EventKind::Skip);
                     self.detach_radio();
-                    self.set_entries(ListKind::Search(track.title.clone()), vec![Entry::Track(track)]);
+                    self.set_entries(ListKind::Search(track.title.clone(), SearchType::Tracks), vec![Entry::Track(track)]);
                     self.play_from_list();
                 }
                 result => {
@@ -1691,11 +1709,10 @@ impl App {
                     } else {
                         let mut all = tracks;
                         let needle_norm = crate::service::normalize(needle);
-                        let local_tracks: Vec<Track> = self.local.iter().cloned()
-                            .filter(|t| {
+                        let local_tracks: Vec<Track> = self.local.iter().filter(|&t| {
                                 crate::service::normalize(&t.title).contains(&needle_norm)
                                     || crate::service::normalize(&t.artist).contains(&needle_norm)
-                            })
+                            }).cloned()
                             .collect();
                         // Deduplicate by track id.
                         let mut ids = std::collections::HashSet::new();
@@ -1717,6 +1734,48 @@ impl App {
                 self.status = Status::Loaded(kind.clone(), tracks.len());
                 self.set_entries(kind, tracks.into_iter().map(Entry::Track).collect());
                 self.playlist_id = playlist_id;
+            }
+            Ok(Outcome::SearchResults(results)) => {
+                let query = match &done.job {
+                    Job::Search { query, .. } => query.trim().to_string(),
+                    _ => String::new(),
+                };
+                let entries: Vec<Entry> = match results {
+                    SearchResults::Tracks(tracks) => {
+                        // Merge local tracks into the results.
+                        let all = if query.is_empty() {
+                            tracks
+                        } else {
+                            let needle_norm = crate::service::normalize(&query);
+                            let mut all = tracks;
+                            let local_tracks: Vec<Track> = self.local.iter().filter(|&t| {
+                                    crate::service::normalize(&t.title).contains(&needle_norm)
+                                        || crate::service::normalize(&t.artist).contains(&needle_norm)
+                                }).cloned()
+                                .collect();
+                            let mut ids = std::collections::HashSet::new();
+                            all.retain(|t| ids.insert(t.id.clone()));
+                            for lt in local_tracks {
+                                if ids.insert(lt.id.clone()) {
+                                    all.push(lt);
+                                }
+                            }
+                            all
+                        };
+                        all.into_iter().map(Entry::Track).collect()
+                    }
+                    SearchResults::Artists(artists) => {
+                        artists.into_iter().map(Entry::Artist).collect()
+                    }
+                    SearchResults::Albums(albums) => {
+                        albums.into_iter().map(Entry::Album).collect()
+                    }
+                    SearchResults::Playlists(playlists) => {
+                        playlists.into_iter().map(Entry::Playlist).collect()
+                    }
+                };
+                self.status = Status::Loaded(kind.clone(), entries.len());
+                self.set_entries(kind, entries);
             }
             Ok(Outcome::Playlists(ps)) => {
                 self.status = Status::Loaded(kind.clone(), ps.len());
@@ -1905,7 +1964,7 @@ impl App {
             .iter()
             .filter_map(|e| match e {
                 Entry::Track(t) => Some(t.clone()),
-                Entry::Playlist(_) => None,
+                Entry::Playlist(_) | Entry::Artist(_) | Entry::Album(_) => None,
             })
             .collect();
         let Some(id) = self.selected_track().map(|t| t.id.clone()) else { return };
@@ -2426,7 +2485,7 @@ impl App {
                     || crate::service::normalize(&t.artist).contains(&needle)
             })
             .collect();
-        let kind = ListKind::Search(query.to_string());
+        let kind = ListKind::Search(query.to_string(), SearchType::Tracks);
         self.status = Status::Loaded(kind.clone(), tracks.len());
         self.set_entries(kind, tracks.into_iter().map(Entry::Track).collect());
     }
@@ -4130,7 +4189,7 @@ mod tests {
         assert_eq!(a.query.as_deref(), Some("елки"));
         press_wait(&mut a, KeyCode::Enter);
         assert_eq!(a.entries.len(), 1);
-        assert_eq!(a.list, ListKind::Search("елки".into()));
+        assert_eq!(a.list, ListKind::Search("елки".into(), SearchType::Tracks));
     }
 
     #[test]
@@ -4206,7 +4265,7 @@ mod tests {
         press_wait(&mut a, KeyCode::Char('l'));
         press_wait(&mut a, KeyCode::Enter);
         let playing = a.current_track().unwrap().clone();
-        for kind in [ListKind::Likes, ListKind::Wave, ListKind::Search("test".into()),
+        for kind in [ListKind::Likes, ListKind::Wave, ListKind::Search("test".into(), SearchType::Tracks),
             ListKind::Artist("test".into()), ListKind::ArtistAll("test".into()),
             ListKind::Playlist("test".into()), ListKind::Cached, ListKind::TrackWave("test".into())]
         {
@@ -4843,7 +4902,7 @@ mod tests {
         a.conn = Mode::Offline;
         a.query = Some("anything".into());
         a.on_query_key(KeyCode::Enter);
-        assert!(matches!(a.status, Status::Loaded(ListKind::Search(_), 0)));
+        assert!(matches!(a.status, Status::Loaded(ListKind::Search(_, _), 0)));
         assert!(!a.net.is_busy(), "offline search must not reach the server");
     }
 
@@ -5029,7 +5088,7 @@ mod tests {
         a.local = vec![local_track("/music/Кино/Звезда.flac", "Звезда", "Кино")];
         a.query = Some("звез".into());
         a.on_query_key(KeyCode::Enter);
-        assert!(matches!(a.status, Status::Loaded(ListKind::Search(_), 1)));
+        assert!(matches!(a.status, Status::Loaded(ListKind::Search(_, _), 1)));
         assert!(!a.net.is_busy(), "local search never reaches the server");
     }
 }

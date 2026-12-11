@@ -36,6 +36,44 @@ pub struct Playlist {
     pub track_count: usize,
 }
 
+/// A Yandex Music artist.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Artist {
+    pub id: String,
+    pub name: String,
+    pub cover_uri: Option<String>,
+}
+
+/// A Yandex Music album.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Album {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub year: u16,
+    pub track_count: usize,
+    pub cover_uri: Option<String>,
+}
+
+/// Unified search results, shaped for the screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SearchResults {
+    Tracks(Vec<Track>),
+    Artists(Vec<Artist>),
+    Albums(Vec<Album>),
+    Playlists(Vec<Playlist>),
+}
+
+impl SearchResults {
+    /// Convert to tracks — the default for most code paths.
+    pub fn into_tracks(self) -> Vec<Track> {
+        match self {
+            Self::Tracks(tracks) => tracks,
+            Self::Artists(_) | Self::Albums(_) | Self::Playlists(_) => Vec::new(),
+        }
+    }
+}
+
 /// Preferred stream quality, best first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Quality {
@@ -72,7 +110,7 @@ impl Quality {
 }
 
 /// Type of results to return from a Yandex Music search.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SearchType {
     #[default]
     Tracks,

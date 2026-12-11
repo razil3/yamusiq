@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use anyhow::{bail, Result};
 
-use crate::model::{Lyrics, Playlist, Quality, SearchType, Stream, Track};
+use crate::model::{Lyrics, Playlist, Quality, SearchResults, SearchType, Stream, Track};
 use crate::service::{normalize, MusicService};
 
 /// How long a parked call waits before giving up, so a forgotten release fails
@@ -172,15 +172,26 @@ impl MusicService for FakeService {
         "TEST"
     }
 
-    fn search(&self, query: &str, _search_type: SearchType) -> Result<Vec<Track>> {
+    fn search(&self, query: &str, search_type: SearchType) -> Result<SearchResults> {
         self.park.pass(GATE_TIMEOUT);
         let q = normalize(query.trim());
         if q.is_empty() {
-            return Ok(Vec::new());
+            return Ok(match search_type {
+                SearchType::Tracks => SearchResults::Tracks(Vec::new()),
+                SearchType::Artists => SearchResults::Artists(Vec::new()),
+                SearchType::Albums => SearchResults::Albums(Vec::new()),
+                SearchType::Playlists => SearchResults::Playlists(Vec::new()),
+            });
         }
-        Ok(self.filter(|t| {
+        let tracks = self.filter(|t| {
             normalize(&t.title).contains(&q) || normalize(&t.artist).contains(&q) || normalize(&t.album).contains(&q)
-        }))
+        });
+        Ok(match search_type {
+            SearchType::Tracks => SearchResults::Tracks(tracks),
+            SearchType::Artists => SearchResults::Artists(Vec::new()),
+            SearchType::Albums => SearchResults::Albums(Vec::new()),
+            SearchType::Playlists => SearchResults::Playlists(Vec::new()),
+        })
     }
 
     fn home_playlists(&self) -> Result<Vec<crate::home::Recommendation>> {
@@ -392,13 +403,13 @@ mod tests {
     #[test]
     fn search_matches_title_artist_album_case_insensitively() {
         let s = FakeService::default();
-        assert_eq!(s.search("night", SearchType::Tracks).unwrap().len(), 1);
-        assert_eq!(s.search("NEON", SearchType::Tracks).unwrap().len(), 3);
-        assert_eq!(s.search("orbits", SearchType::Tracks).unwrap().len(), 2);
-        assert!(s.search("   ", SearchType::Tracks).unwrap().is_empty());
-        assert_eq!(s.search("ЕЛКИ", SearchType::Tracks).unwrap().len(), 1);
-        assert_eq!(s.search("ёлки", SearchType::Tracks).unwrap().len(), 1);
-        assert_eq!(s.search("ретроград", SearchType::Tracks).unwrap().len(), 2);
+        assert_eq!(matches!(s.search("night", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 1), true);
+        assert_eq!(matches!(s.search("NEON", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 3), true);
+        assert_eq!(matches!(s.search("orbits", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 2), true);
+        assert!(matches!(s.search("   ", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.is_empty()));
+        assert_eq!(matches!(s.search("ЕЛКИ", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 1), true);
+        assert_eq!(matches!(s.search("ёлки", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 1), true);
+        assert_eq!(matches!(s.search("ретроград", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 2), true);
     }
 
     #[test]

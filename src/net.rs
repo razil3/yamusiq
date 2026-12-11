@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 use std::time::Instant;
 
-use crate::model::Track;
+use crate::model::{SearchResults, Track};
 use crate::service::{MusicService, RequestContext};
 
 /// What the worker should fetch.
@@ -126,6 +126,7 @@ pub struct Done {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Tracks(Vec<Track>),
+    SearchResults(SearchResults),
     LikesPage(crate::likes::Page),
     Radio(crate::radio::Batch),
     RadioWindow(crate::radio::Window),
@@ -333,7 +334,7 @@ fn run(service: &mut dyn MusicService, job: &Job, context: &RequestContext) -> a
             service.playlist_delete(id)?;
             Outcome::Ack
         }
-        Job::Search { query, search_type } => Outcome::Tracks(service.search(query, *search_type)?),
+        Job::Search { query, search_type } => Outcome::SearchResults(service.search(query, *search_type)?),
         Job::LocalScan { root } => Outcome::Tracks(crate::local::scan(root)),
         Job::Stream { track, quality, .. } => Outcome::Stream(service.stream_with_context(&track.id, *quality, context)?),
         Job::Artist { track, all } => Outcome::Tracks(service.artist_tracks_with_context(track, *all, context)?),
