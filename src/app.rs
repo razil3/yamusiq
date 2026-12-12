@@ -128,6 +128,7 @@ pub enum Entry {
 
 /// What the centre list currently shows; translated at render time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "CompatibleListKind")]
 pub enum ListKind {
     Overview,
     Wave,
@@ -139,9 +140,59 @@ pub enum ListKind {
     Search(String, SearchType),
     TrackWave(String),
     Playlist(String),
+    Album(String),
     HomePlaylist(crate::home::Kind),
     Artist(String),
     ArtistAll(String),
+}
+
+// Search used to store just the query. Accept that shape so an upgrade does
+// not discard the entire playback session (including its queue and position).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CompatibleSearch {
+    Typed((String, SearchType)),
+    Legacy(String),
+}
+
+#[derive(Deserialize)]
+enum CompatibleListKind {
+    Overview,
+    Wave,
+    Likes,
+    Cached,
+    Cache,
+    Local,
+    Playlists,
+    Search(CompatibleSearch),
+    TrackWave(String),
+    Playlist(String),
+    Album(String),
+    HomePlaylist(crate::home::Kind),
+    Artist(String),
+    ArtistAll(String),
+}
+
+impl From<CompatibleListKind> for ListKind {
+    fn from(value: CompatibleListKind) -> Self {
+        match value {
+            CompatibleListKind::Overview => Self::Overview,
+            CompatibleListKind::Wave => Self::Wave,
+            CompatibleListKind::Likes => Self::Likes,
+            CompatibleListKind::Cached => Self::Cached,
+            CompatibleListKind::Cache => Self::Cache,
+            CompatibleListKind::Local => Self::Local,
+            CompatibleListKind::Playlists => Self::Playlists,
+            CompatibleListKind::TrackWave(v) => Self::TrackWave(v),
+            CompatibleListKind::Playlist(v) => Self::Playlist(v),
+            CompatibleListKind::Album(v) => Self::Album(v),
+            CompatibleListKind::Artist(v) => Self::Artist(v),
+            CompatibleListKind::ArtistAll(v) => Self::ArtistAll(v),
+            CompatibleListKind::HomePlaylist(v) => Self::HomePlaylist(v),
+            CompatibleListKind::Search(CompatibleSearch::Typed((q, st))) => Self::Search(q, st),
+            CompatibleListKind::Search(CompatibleSearch::Legacy(q)) => Self::Search(q, SearchType::Tracks),
+        }
+    }
 }
 
 impl ListKind {
@@ -158,6 +209,7 @@ impl ListKind {
             Self::Playlists => t.list_playlists.into(),
             Self::Search(q, _) => fill(t.list_search, &[q]),
             Self::Playlist(n) => fill(t.list_playlist, &[n]),
+            Self::Album(n) => format!("{} · {n}", t.tbl_album),
             Self::HomePlaylist(kind) => fill(t.list_playlist, &[kind.title(lang)]),
             Self::Artist(n) => fill(t.list_artist, &[n]),
             Self::ArtistAll(n) => fill(t.list_artist_all, &[n]),
@@ -357,6 +409,7 @@ fn job_kind(job: &Job) -> ListKind {
         Job::HomePlaylists => ListKind::Overview,
         Job::PlaylistTracks { title, personal, .. } => personal.map_or_else(|| ListKind::Playlist(title.clone()), ListKind::HomePlaylist),
         Job::Search { query, search_type } => ListKind::Search(query.clone(), *search_type),
+        Job::AlbumTracks { title, .. } => ListKind::Album(title.clone()),
         Job::Artist { track, all } => {
             let name = track.artist.split(", ").next().unwrap_or(&track.artist).to_string();
             if *all { ListKind::ArtistAll(name) } else { ListKind::Artist(name) }
@@ -1157,10 +1210,14 @@ impl App {
                 }
                 Some(Entry::Track(_)) => self.play_from_list(),
                 Some(Entry::Artist(a)) => {
+                    self.playlist_parent = Some((self.entries.clone(), self.selected));
+                    self.playlist_parent_kind = Some(self.list.clone());
                     self.await_job(Job::Artist { track: Track { id: a.id.clone(), title: a.name.clone(), artist: a.name.clone(), album: String::new(), duration_secs: 0, liked: false, cached: false, album_id: None, artist_id: Some(a.id.clone()), cover_uri: None }, all: false });
                 }
                 Some(Entry::Album(a)) => {
-                    self.await_job(Job::PlaylistTracks { id: a.id.clone(), title: format!("{} — {}", a.artist, a.title), personal: None });
+                    self.playlist_parent = Some((self.entries.clone(), self.selected));
+                    self.playlist_parent_kind = Some(self.list.clone());
+                    self.await_job(Job::AlbumTracks { id: a.id, title: format!("{} — {}", a.artist, a.title) });
                 }
                 None => {}
             },
@@ -1171,7 +1228,23 @@ impl App {
         self.artist_likes_parent.is_some()
     }
 
+    pub fn can_back_to_search(&self) -> bool {
+        (matches!(self.list, ListKind::Album(_) | ListKind::Artist(_) | ListKind::ArtistAll(_) | ListKind::Playlist(_))
+            || matches!(self.status, Status::Loading(ListKind::Album(_) | ListKind::Artist(_) | ListKind::ArtistAll(_) | ListKind::Playlist(_))))
+            && matches!(self.playlist_parent_kind, Some(ListKind::Search(_, _)))
+            && self.playlist_parent.is_some()
+    }
+
     fn back_to_parent(&mut self) {
+        if self.can_back_to_search() {
+            self.net.cancel_list();
+            let (entries, selected) = self.playlist_parent.take().unwrap();
+            let kind = self.playlist_parent_kind.take().unwrap();
+            self.set_entries(kind.clone(), entries);
+            self.selected = selected.min(self.entries.len().saturating_sub(1));
+            self.status = Status::Loaded(kind, self.entries.len());
+            return;
+        }
         if let Some(parent) = self.artist_likes_parent.take() {
             self.net.cancel_list();
             self.set_entries(ListKind::Likes, parent.entries);
@@ -1197,15 +1270,16 @@ impl App {
         let ListKind::Playlist(title) = &self.list else { return };
         self.net.cancel_list();
         if let Some((entries, selected)) = self.playlist_parent.take() {
-            if self.playlist_parent_kind.take() == Some(ListKind::Overview) {
+            let parent_kind = self.playlist_parent_kind.take().unwrap_or(ListKind::Playlists);
+            if parent_kind == ListKind::Overview {
                 self.open_section(Section::Home);
                 self.selected = selected.min(2);
                 self.focus = Focus::List;
                 return;
             }
-            self.set_entries(ListKind::Playlists, entries);
+            self.set_entries(parent_kind.clone(), entries);
             self.selected = selected.min(self.entries.len().saturating_sub(1));
-            self.status = Status::Loaded(ListKind::Playlists, self.entries.len());
+            self.status = Status::Loaded(parent_kind, self.entries.len());
         } else {
             // Legacy sessions have no cached parent; fetch it and select the
             // playlist we came from rather than jumping to the first one.
@@ -1505,6 +1579,8 @@ impl App {
             self.section = i;
         }
         self.playlist_return_title = None;
+        self.playlist_parent = None;
+        self.playlist_parent_kind = None;
         // Everything below is a request: queue it and let the frame keep coming.
         let job = match section {
             Section::Home => {
@@ -1939,6 +2015,10 @@ impl App {
     }
 
     fn set_entries(&mut self, kind: ListKind, entries: Vec<Entry>) {
+        if !matches!(kind, ListKind::Playlist(_) | ListKind::HomePlaylist(_) | ListKind::Album(_) | ListKind::Artist(_) | ListKind::ArtistAll(_)) {
+            self.playlist_parent = None;
+            self.playlist_parent_kind = None;
+        }
         if !matches!(kind, ListKind::Artist(_) | ListKind::ArtistAll(_)) {
             self.artist_likes_parent = None;
         }
@@ -3072,6 +3152,92 @@ mod tests {
 
     /// The whole point of 1.1.0: opening a section must return at once, even
     /// when the catalogue is stuck, and the screen must keep answering.
+    #[test]
+    fn album_search_opens_tracks_not_a_playlist_and_restores_search() {
+        let mut a = app();
+        let album = crate::model::Album { id: "Coastline".into(), title: "Coastline".into(),
+            artist: "Neon Harbor".into(), year: 2026, track_count: 2, cover_uri: None };
+        let kind = ListKind::Search("Coast".into(), SearchType::Albums);
+        let entries = vec![Entry::Album(album.clone()), Entry::Album(album)];
+        a.set_entries(kind.clone(), entries.clone());
+        a.selected = 1;
+        press_wait(&mut a, KeyCode::Enter);
+        assert!(matches!(a.list, ListKind::Album(_)));
+        assert_eq!(a.entries.len(), 2);
+        assert_eq!(a.selected_track().unwrap().title, "Night Drive");
+        assert!(a.playlist_id.is_none());
+        assert!(!a.is_playlist_view());
+        assert!(a.can_back_to_search());
+        let mut restored = app();
+        restored.restore(serde_json::from_str(&serde_json::to_string(&a.snapshot()).unwrap()).unwrap());
+        for view in [&mut a, &mut restored] {
+            view.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+            settle(view);
+            assert_eq!(view.list, kind);
+            assert_eq!(view.entries, entries);
+            assert_eq!(view.selected, 1);
+        }
+    }
+
+    #[test]
+    fn artist_and_playlist_search_restore_their_real_parent() {
+        let mut a = app();
+        let artist = crate::model::Artist { id: "artist".into(), name: "Neon Harbor".into(), cover_uri: None };
+        let playlist = a.service.playlists().unwrap().remove(0);
+        for (st, entry) in [(SearchType::Artists, Entry::Artist(artist)), (SearchType::Playlists, Entry::Playlist(playlist))] {
+            let kind = ListKind::Search("query".into(), st);
+            a.set_entries(kind.clone(), vec![entry.clone()]);
+            press_wait(&mut a, KeyCode::Enter);
+            assert!(!a.entries.is_empty());
+            assert!(a.can_back_to_search());
+            a.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+            assert_eq!(a.list, kind);
+            assert_eq!(a.entries, vec![entry]);
+            assert!(!a.can_back_to_search());
+        }
+    }
+
+    #[test]
+    fn back_to_search_cancels_an_unfinished_album_load() {
+        let fake = FakeService::parked();
+        let gate = fake.gate();
+        gate.hold();
+        let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
+        let kind = ListKind::Search("Coast".into(), SearchType::Albums);
+        a.set_entries(kind.clone(), vec![Entry::Album(crate::model::Album {
+            id: "Coastline".into(), title: "Coastline".into(), artist: "Neon Harbor".into(),
+            year: 0, track_count: 2, cover_uri: None,
+        })]);
+        press(&mut a, KeyCode::Enter);
+        assert!(a.net.is_busy());
+        assert!(a.can_back_to_search());
+        a.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        gate.release();
+        settle(&mut a);
+        assert_eq!(a.list, kind);
+        assert!(matches!(a.entries[0], Entry::Album(_)));
+        assert!(!a.can_back_to_search());
+    }
+
+    #[test]
+    fn legacy_search_session_keeps_queue_and_position() {
+        let mut a = app();
+        press_wait(&mut a, KeyCode::Char('l'));
+        press_wait(&mut a, KeyCode::Enter);
+        let mut saved = serde_json::to_value(a.snapshot()).unwrap();
+        saved["list"] = serde_json::json!({"Search": "old query"});
+        saved["playlist_parent_kind"] = serde_json::json!({"Search": "old parent"});
+        let decoded: crate::session::Session = serde_json::from_value(saved).unwrap();
+        assert_eq!(decoded.list, ListKind::Search("old query".into(), SearchType::Tracks));
+        assert_eq!(decoded.playlist_parent_kind, Some(ListKind::Search("old parent".into(), SearchType::Tracks)));
+        assert_eq!(decoded.queue, a.queue);
+        assert_eq!(decoded.queue_pos, a.queue_pos);
+        for st in [SearchType::Tracks, SearchType::Artists, SearchType::Albums, SearchType::Playlists] {
+            let kind = ListKind::Search("new query".into(), st);
+            assert_eq!(serde_json::from_str::<ListKind>(&serde_json::to_string(&kind).unwrap()).unwrap(), kind);
+        }
+    }
+
     #[test]
     fn opening_a_section_does_not_wait_for_the_catalogue() {
         use crate::testing::FakeService;

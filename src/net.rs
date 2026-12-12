@@ -36,6 +36,7 @@ pub enum Job {
     PlaylistAddTrack { request: u64, playlist: crate::model::Playlist, track: Track },
     PlaylistCreateWithTrack { request: u64, title: String, track: Track },
     PlaylistTracks { id: String, title: String, personal: Option<crate::home::Kind> },
+    AlbumTracks { id: String, title: String },
     /// Create a new playlist with the given title.
     PlaylistCreate { title: String },
     /// Remove a track from a playlist.
@@ -325,6 +326,7 @@ fn run(service: &mut dyn MusicService, job: &Job, context: &RequestContext) -> a
         }
         Job::HomePlaylists => Outcome::HomePlaylists(service.home_playlists()?),
         Job::PlaylistTracks { id, .. } => Outcome::Tracks(service.playlist_tracks(id)?),
+        Job::AlbumTracks { id, .. } => Outcome::Tracks(service.album_tracks(id)?),
         Job::PlaylistCreate { title } => Outcome::Playlist(service.playlist_create(title)?),
         Job::PlaylistRemoveTrack { playlist_id, track_id } => {
             service.playlist_remove_track(playlist_id, track_id)?;

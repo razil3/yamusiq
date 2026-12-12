@@ -81,6 +81,7 @@ impl MusicService for OfflineService {
     fn search(&self, _query: &str, _search_type: SearchType) -> Result<SearchResults> { bail!(NO_NETWORK) }
     fn playlists(&self) -> Result<Vec<Playlist>> { bail!(NO_NETWORK) }
     fn playlist_tracks(&self, _playlist_id: &str) -> Result<Vec<Track>> { bail!(NO_NETWORK) }
+    fn album_tracks(&self, _album_id: &str) -> Result<Vec<Track>> { bail!(NO_NETWORK) }
     fn playlist_create(&mut self, _title: &str) -> Result<Playlist> { bail!(NO_NETWORK) }
     fn playlist_remove_track(&mut self, _playlist_id: &str, _track_id: &str) -> Result<()> { bail!(NO_NETWORK) }
     fn playlist_delete(&mut self, _playlist_id: &str) -> Result<()> { bail!(NO_NETWORK) }
@@ -115,6 +116,7 @@ impl MusicService for LocalService {
     fn search(&self, _query: &str, _search_type: SearchType) -> Result<SearchResults> { bail!("local mode — no network search") }
     fn playlists(&self) -> Result<Vec<Playlist>> { bail!("local mode — no playlists") }
     fn playlist_tracks(&self, _playlist_id: &str) -> Result<Vec<Track>> { bail!("local mode — no playlists") }
+    fn album_tracks(&self, _album_id: &str) -> Result<Vec<Track>> { bail!("local mode — no albums") }
     fn playlist_create(&mut self, _title: &str) -> Result<Playlist> { bail!("local mode — no playlist creation") }
     fn playlist_remove_track(&mut self, _playlist_id: &str, _track_id: &str) -> Result<()> { bail!("local mode — no playlist track removal") }
     fn playlist_delete(&mut self, _playlist_id: &str) -> Result<()> { bail!("local mode — no playlist deletion") }

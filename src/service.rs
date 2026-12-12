@@ -32,6 +32,8 @@ pub trait MusicService: Send {
     fn playlists(&self) -> Result<Vec<Playlist>>;
     fn home_playlists(&self) -> Result<Vec<crate::home::Recommendation>> { Ok(Vec::new()) }
     fn playlist_tracks(&self, playlist_id: &str) -> Result<Vec<Track>>;
+    /// Album volumes in disc/track order, distinct from user playlists.
+    fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>>;
     /// Create a new playlist with the given title. Returns the created playlist.
     fn playlist_create(&mut self, title: &str) -> Result<Playlist>;
     /// Append a catalogue track to an owned playlist.

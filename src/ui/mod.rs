@@ -211,27 +211,29 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let focused = app.focus == Focus::List;
     let playlists = matches!(app.list, crate::app::ListKind::Playlists);
     let in_playlist = app.is_playlist_view();
-    let is_search = matches!(app.list, crate::app::ListKind::Search(_, _));
+    let entity_search = matches!(app.list, crate::app::ListKind::Search(_, crate::model::SearchType::Artists | crate::model::SearchType::Albums | crate::model::SearchType::Playlists));
     let hint = if playlists {
         t.hint_list_playlists
     } else if in_playlist {
         t.hint_playlist_tracks
     } else if matches!(app.list, crate::app::ListKind::Artist(_) | crate::app::ListKind::ArtistAll(_)) {
         t.hint_list_artist
-    } else if is_search {
+    } else if entity_search {
         t.hint_list_search
     } else {
         t.hint_list
     };
-    let back_hint = if app.can_back_to_likes() { Some(t.hint_back_likes) }
+    let back_hint = if app.can_back_to_search() { Some(t.hint_back_search) }
+        else if app.can_back_to_likes() { Some(t.hint_back_likes) }
         else if matches!(app.list, crate::app::ListKind::Playlist(_) | crate::app::ListKind::HomePlaylist(_)) {
             Some(if app.playlist_parent_is_home() { match app.lang { Lang::Ru => "Shift+← ホーム", Lang::En => "Shift+← Home", Lang::Ja => "Shift+← ホーム" } } else { t.hint_back_playlists })
         }
         else { None };
     let back_width = if let Some(back_hint) = back_hint { (text_width(back_hint) as u16 + 2).min(area.width.saturating_sub(2)) } else { 0 };
     let available = usize::from(area.width.saturating_sub(4 + back_width));
-    let full = if playlists { hint.to_string() } else if in_playlist { format!("{hint} · {}", t.hint_track_actions[1..].join(" · ")) } else { format!("{hint} · {}", t.hint_track_actions.join(" · ")) };
+    let full = if playlists || entity_search { hint.to_string() } else if in_playlist { format!("{hint} · {}", t.hint_track_actions[1..].join(" · ")) } else { format!("{hint} · {}", t.hint_track_actions.join(" · ")) };
     let compact = if matches!(app.list, crate::app::ListKind::Artist(_) | crate::app::ListKind::ArtistAll(_)) { t.hint_artist_compact }
+        else if entity_search { t.hint_list_search }
         else if playlists { t.hint_playlists_compact }
         else if in_playlist { t.hint_playlist_tracks_compact }
         else { t.hint_list_compact };
@@ -281,8 +283,8 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let search_type = if is_search {
         if let crate::app::ListKind::Search(_, st) = &app.list { Some(*st) } else { None }
     } else { None };
-    let left = format!("   №  {}", if playlists { t.tbl_playlist } else if search_type == Some(crate::model::SearchType::Artists) { t.tbl_artist } else if search_type == Some(crate::model::SearchType::Albums) { t.tbl_album } else { t.tbl_track });
-    let right = if playlists || search_type.is_some() { String::new() } else { format!("♥  {:>5}", t.tbl_time) };
+    let left = format!("   №  {}", if playlists || search_type == Some(crate::model::SearchType::Playlists) { t.tbl_playlist } else if search_type == Some(crate::model::SearchType::Artists) { t.tbl_artist } else if search_type == Some(crate::model::SearchType::Albums) { t.tbl_album } else { t.tbl_track });
+    let right = if playlists || matches!(search_type, Some(crate::model::SearchType::Artists | crate::model::SearchType::Albums | crate::model::SearchType::Playlists)) { String::new() } else { format!("♥  {:>5}", t.tbl_time) };
     let pad = usize::from(inner.width).saturating_sub(text_width(&left) + text_width(&right));
     let head = Line::from(Span::styled(format!("{left}{}{right}", " ".repeat(pad)), Style::default().fg(p.muted)));
     frame.render_widget(Paragraph::new(head), Rect { height: 1, ..inner });
@@ -732,6 +734,34 @@ mod tests {
 
     fn render(app: &App, w: u16, h: u16) -> String {
         term(app, w, h).backend().buffer().content().iter().map(|c| c.symbol()).collect()
+    }
+
+    #[test]
+    fn search_headers_match_entities_and_tracks_keep_duration_column() {
+        use crate::app::{Entry, ListKind};
+        use crate::model::SearchType;
+        use crate::service::MusicService;
+        let mut a = app();
+        a.lang = Lang::En;
+        let track = FakeService::default().likes().unwrap().remove(0);
+        for st in [SearchType::Tracks, SearchType::Artists, SearchType::Albums, SearchType::Playlists] {
+            a.list = ListKind::Search("query".into(), st);
+            a.entries = vec![match st {
+                SearchType::Tracks => Entry::Track(track.clone()),
+                SearchType::Artists => Entry::Artist(crate::model::Artist { id: "3".into(), name: "Artist name".into(), cover_uri: None }),
+                SearchType::Albums => Entry::Album(crate::model::Album { id: "4".into(), title: "Album name".into(), artist: "Artist name".into(), year: 2026, track_count: 2, cover_uri: None }),
+                SearchType::Playlists => Entry::Playlist(crate::model::Playlist { id: "1:5".into(), title: "Playlist name".into(), track_count: 2 }),
+            }];
+            let t = a.lang.t();
+            let label = match st {
+                SearchType::Tracks => t.tbl_track, SearchType::Artists => t.tbl_artist,
+                SearchType::Albums => t.tbl_album, SearchType::Playlists => t.tbl_playlist,
+            };
+            let screen = render(&a, 120, 40);
+            assert!(screen.contains(label), "missing header for {st:?}");
+            assert_eq!(screen.contains(t.tbl_time), st == SearchType::Tracks);
+            for (w, h) in [(1, 1), (30, 10), (80, 24)] { let _ = render(&a, w, h); }
+        }
     }
 
     fn press(app: &mut App, code: KeyCode) {

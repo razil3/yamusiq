@@ -239,7 +239,10 @@ impl MusicService for YandexService {
             ("page", "0"),
             ("nocorrect", "false"),
         ])?;
-        Ok(parse::search_results(&res, search_type))
+        Ok(match parse::search_results(&res, search_type) {
+            SearchResults::Tracks(tracks) => SearchResults::Tracks(self.mark(tracks)),
+            results => results,
+        })
     }
 
     fn home_playlists(&self) -> Result<Vec<crate::home::Recommendation>> {
@@ -276,6 +279,13 @@ impl MusicService for YandexService {
             inline.extend(self.fetch_tracks(&missing)?);
         }
         Ok(self.mark(inline))
+    }
+
+    fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
+        let res = self.client.get(&format!("/albums/{album_id}/with-tracks"), &[])?;
+        let items = res.get("volumes").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(Value::as_array).flatten();
+        Ok(self.mark(parse::tracks(items)))
     }
 
     fn playlist_create(&mut self, title: &str) -> Result<Playlist> {
@@ -513,6 +523,44 @@ impl YandexService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_likes_and_album_volume_http_contract() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let track = |id: u64| serde_json::json!({"id": id, "title": "Track", "albums": [{"id": 42, "title": "Album"}]} );
+            for step in 0..2 {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+                let mut reader = BufReader::new(socket.try_clone().unwrap());
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                let result = if step == 0 {
+                    assert!(request.starts_with("GET /search?"), "{request}");
+                    assert!(request.contains("type=track"));
+                    serde_json::json!({"tracks": {"results": [track(8), track(9)]}})
+                } else {
+                    assert!(request.starts_with("GET /albums/42/with-tracks "), "{request}");
+                    serde_json::json!({"volumes": [[track(9), {"id": 7, "title": "Removed", "available": false}], [track(8)]]})
+                };
+                let body = serde_json::json!({"result": result}).to_string();
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let service = YandexService { client: Client::for_test(base), uid: 1, name: "test".into(), liked: Arc::default() };
+        service.liked.lock().unwrap().ids = Some(["8".into()].into_iter().collect());
+        let tracks = service.search("Track", SearchType::Tracks).unwrap().into_tracks();
+        assert!(tracks[0].liked);
+        assert!(!tracks[1].liked);
+        let album = service.album_tracks("42").unwrap();
+        assert_eq!(album.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["9", "8"]);
+        assert!(album[1].liked);
+        assert!(album.iter().all(|t| t.album_id.as_deref() == Some("42")));
+        server.join().unwrap();
+    }
 
     #[test]
     fn playlist_mutation_http_contract() {
@@ -845,6 +893,23 @@ mod live {
     fn service() -> YandexService {
         let token = crate::config::token().expect("no token configured");
         YandexService::connect(&token).expect("connect")
+    }
+
+    #[test]
+    #[ignore]
+    fn live_search_catalogue_read_only() {
+        let s = service();
+        assert!(!s.search("Кино", SearchType::Tracks).unwrap().into_tracks().is_empty());
+        let SearchResults::Albums(albums) = s.search("Кино Группа крови", SearchType::Albums).unwrap() else { panic!("wrong search type") };
+        assert!(!albums.is_empty());
+        let tracks = s.album_tracks(&albums[0].id).unwrap();
+        assert!(!tracks.is_empty());
+        let SearchResults::Artists(artists) = s.search("Кино", SearchType::Artists).unwrap() else { panic!("wrong search type") };
+        assert!(!artists.is_empty());
+        let SearchResults::Playlists(playlists) = s.search("рок", SearchType::Playlists).unwrap() else { panic!("wrong search type") };
+        assert!(!playlists.is_empty());
+        assert!(!s.playlist_tracks(&playlists[0].id).unwrap().is_empty());
+        println!("Read-only search: albums {}, album tracks {}, artists {}, playlists {}", albums.len(), tracks.len(), artists.len(), playlists.len());
     }
 
     /// Read-only: no feedback or like mutations and no playback.

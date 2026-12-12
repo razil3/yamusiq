@@ -134,10 +134,13 @@ pub fn artist(v: &Value) -> Option<Artist> {
 /// `/search?type=album` results → Album.
 pub fn album(v: &Value) -> Option<Album> {
     let id = id_str(v.get("id")?)?;
-    let title = v.get("title")?.as_str()?.to_string();
+    let mut title = v.get("title")?.as_str()?.to_string();
+    if let Some(version) = v.get("version").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        title = format!("{title} ({version})");
+    }
     let artist = v.get("artists").and_then(Value::as_array).map(|a| {
         a.iter().filter_map(|x| x.get("name")?.as_str()).collect::<Vec<_>>().join(", ")
-    }).unwrap_or_else(|| "—".into());
+    }).filter(|s| !s.is_empty()).unwrap_or_else(|| "—".into());
     let year = v.get("year").and_then(Value::as_u64).unwrap_or(0) as u16;
     let track_count = v.get("trackCount").and_then(Value::as_u64).unwrap_or(0) as usize;
     let cover_uri = v.get("coverUri").and_then(Value::as_str).filter(|s| !s.is_empty())
@@ -257,6 +260,38 @@ pub fn best_download_info(result: &Value) -> Option<(String, String, u32)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn search_results_keep_entity_types_and_skip_malformed_rows() {
+        use super::*;
+        use crate::model::SearchType;
+        use serde_json::json;
+        let result = json!({
+            "tracks": {"results": [{"id": 1, "title": "Track"}, {"id": 2, "title": "Unavailable", "available": false}]},
+            "artists": {"results": [{"id": "3", "name": "Artist", "cover": {"uri": "cover/%%"}}, {}]},
+            "albums": {"results": [{"id": 4, "title": "Album", "version": "Deluxe", "artists": [], "year": 2026, "trackCount": 12}, {}]},
+            "playlists": {"results": [{"kind": 5, "owner": {"uid": 6}, "title": "Playlist", "trackCount": 7}, {}]}
+        });
+        assert_eq!(search_results(&result, SearchType::Tracks).into_tracks().len(), 1);
+        let SearchResults::Artists(artists) = search_results(&result, SearchType::Artists) else { panic!() };
+        assert_eq!(artists.len(), 1);
+        assert_eq!(artists[0].id, "3");
+        assert_eq!(artists[0].cover_uri.as_deref(), Some("cover/%%"));
+        let SearchResults::Albums(albums) = search_results(&result, SearchType::Albums) else { panic!() };
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].title, "Album (Deluxe)");
+        assert_eq!(albums[0].artist, "—");
+        assert_eq!(albums[0].track_count, 12);
+        let SearchResults::Playlists(playlists) = search_results(&result, SearchType::Playlists) else { panic!() };
+        assert_eq!(playlists.len(), 1);
+        assert_eq!(playlists[0].id, "6:5");
+        for st in [SearchType::Tracks, SearchType::Artists, SearchType::Albums, SearchType::Playlists] {
+            let empty = search_results(&json!({}), st);
+            assert!(match empty {
+                SearchResults::Tracks(v) => v.is_empty(), SearchResults::Artists(v) => v.is_empty(),
+                SearchResults::Albums(v) => v.is_empty(), SearchResults::Playlists(v) => v.is_empty(),
+            });
+        }
+    }
 
     #[test]
     fn home_personal_playlists_are_typed_ordered_and_keep_cover_metadata() {

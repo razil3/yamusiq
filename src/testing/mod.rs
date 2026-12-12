@@ -77,10 +77,12 @@ pub struct LikesLog {
     pub next_gate: Option<Park>,
 }
 
+type Playlists = Arc<Mutex<Vec<(Playlist, Vec<String>)>>>;
+
 pub struct FakeService {
     tracks: Arc<Mutex<Vec<Track>>>,
     /// Playlists with their member track ids.
-    playlists: Arc<Mutex<Vec<(Playlist, Vec<String>)>>>,
+    playlists: Playlists,
     park: Park,
     reject_likes: bool,
     stream_park: Option<Park>,
@@ -218,6 +220,11 @@ impl MusicService for FakeService {
             .iter()
             .filter_map(|id| self.tracks.lock().unwrap().iter().find(|t| &t.id == id).cloned())
             .collect())
+    }
+
+    fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
+        self.park.pass(GATE_TIMEOUT);
+        Ok(self.filter(|t| t.album_id.as_deref() == Some(album_id) || t.album == album_id))
     }
 
     fn playlist_create(&mut self, title: &str) -> Result<Playlist> {
@@ -403,13 +410,13 @@ mod tests {
     #[test]
     fn search_matches_title_artist_album_case_insensitively() {
         let s = FakeService::default();
-        assert_eq!(matches!(s.search("night", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 1), true);
-        assert_eq!(matches!(s.search("NEON", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 3), true);
-        assert_eq!(matches!(s.search("orbits", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 2), true);
+        assert!(matches!(s.search("night", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 1));
+        assert!(matches!(s.search("NEON", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 3));
+        assert!(matches!(s.search("orbits", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 2));
         assert!(matches!(s.search("   ", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.is_empty()));
-        assert_eq!(matches!(s.search("ЕЛКИ", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 1), true);
-        assert_eq!(matches!(s.search("ёлки", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 1), true);
-        assert_eq!(matches!(s.search("ретроград", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 2), true);
+        assert!(matches!(s.search("ЕЛКИ", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 1));
+        assert!(matches!(s.search("ёлки", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 1));
+        assert!(matches!(s.search("ретроград", SearchType::Tracks).unwrap(), SearchResults::Tracks(t) if t.len() == 2));
     }
 
     #[test]
