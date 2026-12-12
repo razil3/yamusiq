@@ -6,7 +6,7 @@ set -eu
 [ "$#" -eq 1 ] || fail 'expected a native yamusiq binary'
 binary="$1"
 arch="$(binary_arch "$binary")"
-/usr/bin/lipo -verify_arch "$(uname -m)" "$binary" || fail 'tests need a native slice'
+/usr/bin/lipo "$binary" -verify_arch "$(uname -m)" || fail 'tests need a native slice'
 work="$(mktemp -d "${TMPDIR:-/tmp}/yamusiq-packaging-test.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM

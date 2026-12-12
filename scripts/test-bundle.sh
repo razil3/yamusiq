@@ -48,7 +48,7 @@ done
 /usr/bin/codesign --verify --deep --strict --all-architectures "$app"
 if [ "${3:-}" = --run ]; then
     host="$(uname -m)"
-    if /usr/bin/lipo -verify_arch "$host" "$binary" >/dev/null 2>&1; then
+    if /usr/bin/lipo "$binary" -verify_arch "$host" >/dev/null 2>&1; then
         [ "$("$binary" --version)" = "yamusiq $version" ] || fail 'bundle --version failed'
         echo "bundle executable smoke passed ($host)"
     else

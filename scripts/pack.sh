@@ -22,7 +22,7 @@ tar -xzf "$stage/archive.tar.gz" -C "$stage/unpacked"
 cmp -s "$root/assets/macos/cli-launcher" "$stage/unpacked/yamusiq" || fail 'archive launcher differs'
 [ -x "$stage/unpacked/yamusiq" ] || fail 'archive launcher is not executable'
 sh "$root/scripts/test-bundle.sh" "$stage/unpacked/yamusiq.app" "$arch" --run
-if /usr/bin/lipo -verify_arch "$(uname -m)" "$stage/unpacked/yamusiq.app/Contents/MacOS/yamusiq" >/dev/null 2>&1; then
+if /usr/bin/lipo "$stage/unpacked/yamusiq.app/Contents/MacOS/yamusiq" -verify_arch "$(uname -m)" >/dev/null 2>&1; then
     [ "$("$stage/unpacked/yamusiq" --version)" = "yamusiq $version" ] || fail 'archive console launcher failed'
 fi
 mkdir -p "$(dirname "$archive")"
