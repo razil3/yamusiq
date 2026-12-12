@@ -12,3 +12,6 @@ dist/
 /CLAUDE.md
 /AGENTS.md
 /Roadmap.md
+
+# Local GigaCode settings, memory and scratch files.
+/.gigacode/
