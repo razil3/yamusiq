@@ -7,7 +7,7 @@
 [![Rust](docs/badges/rust.svg)](https://www.rust-lang.org/)
 [![crates.io](docs/badges/cargo.svg)](https://crates.io/crates/yamusiq)
 
-[Русский](README.md) · **Version 1.4.0**
+[Русский](README.md) · **Version 1.4.1**
 
 Keyboard-first Yandex Music terminal client for macOS (Apple Silicon / Intel) and Linux (amd64 / arm64).
 
@@ -68,7 +68,7 @@ Rerun the same install command to update. Your settings and music library are pr
 
 | Variable | Purpose |
 | --- | --- |
-| `YAMUSIQ_VERSION=v1.4.0` | Install a specific release instead of the latest |
+| `YAMUSIQ_VERSION=v1.4.1` | Install a specific release instead of the latest |
 | `YAMUSIQ_BIN_DIR` | Directory for the `yamusiq` command |
 | `YAMUSIQ_APP_DIR` | Parent directory for the macOS `.app` or Linux installations |
 | `YAMUSIQ_INSTALL_DEPS=1` / `0` | Allow / refuse missing dependency installation without a prompt |
@@ -76,7 +76,7 @@ Rerun the same install command to update. Your settings and music library are pr
 With `curl … | sh`, set variables on the `sh` command, for example:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | YAMUSIQ_VERSION=v1.4.0 sh
+curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | YAMUSIQ_VERSION=v1.4.1 sh
 ```
 
 The installer does not install Homebrew itself; visit [brew.sh](https://brew.sh/)
@@ -124,7 +124,7 @@ Controls:
 
 | Key | Action |
 | --- | --- |
-| `f` | search (type, `Enter` run, `Esc` cancel) |
+| `f` | search tracks, artists, albums or playlists (`t` switches type, `Enter` runs, `Esc` cancels); `Enter` opens a selected result |
 | `p` / `w` / `l` / `d` | playlists / My Wave / likes / saved (local library) |
 | `P` (Shift+p) | add the selected track to your playlist: `↑↓` choose, `Enter` add, `N` create a new playlist, `Esc` cancel; online only |
 | `W` | start radio from the selected track (outside the list: the playing track) |
@@ -143,7 +143,7 @@ Controls:
 | `a` | no loop: stop at the end of the queue |
 | `c` | cycle: no loop → loop track → playlist loop (the entire queue) |
 | `r` | random order |
-| `Shift+←` | return from a playlist to its Home card or playlists list, or from an artist opened from Likes back to Likes; preserves selection and playback |
+| `Shift+←` | return from an album, artist or playlist to its search results, from a playlist to its Home card or playlists list, or from an artist opened from Likes back to Likes; preserves selection and playback |
 | `+` `-`, `v` | volume, visualiser motion on/off |
 | `i` | interface language RU ↔ EN |
 | `?` / `h` / `F1` | help overlay |
@@ -170,7 +170,7 @@ to RGB **17, 17, 19**, with 100% opacity; automatic padding recolouring does not
 
 ## Features
 
-Fullscreen TUI for your Yandex Music account. It covers search, playlists, My Wave, likes (read / like / unlike), artist views (popular / all tracks), lyrics (synced LRC or plain text) and real playback in a selectable quality up to lossless FLAC.
+Fullscreen TUI for your Yandex Music account. It covers search for tracks, artists, albums and playlists, playlist editing, My Wave, likes (read / like / unlike), artist views (popular / all tracks), lyrics (synced LRC or plain text) and real playback in a selectable quality up to lossless FLAC.
 
 Home shows three personal playlists with monochrome covers and track counts. `←` / `→` select a card, `Enter` opens its tracks without autoplay, and `Shift+←` returns to the same card. A narrow panel shows only the selected card; very short cards omit the artwork.
 
@@ -204,10 +204,10 @@ cd yamusiq
 cargo run --release --locked
 ```
 
-Once 1.4.0 is published on crates.io, Cargo installation is available:
+Install the published 1.4.1 release from crates.io with Cargo:
 
 ```sh
-cargo install yamusiq --version 1.4.0 --locked
+cargo install yamusiq --version 1.4.1 --locked
 ```
 
 Plain `cargo run` / `cargo install` support commands and seeking but not
@@ -230,7 +230,7 @@ Local builds and release CI use the same pipeline: `dist.sh` → `pack.sh` →
 `yamusiq`. Run `./yamusiq` from an extracted archive, keeping the adjacent `.app`.
 
 Every archive follows one naming scheme, `yamusiq-<version>-<os>-<arch>.tar.gz`:
-for example `yamusiq-1.4.0-macos-arm64.tar.gz` and `yamusiq-1.4.0-linux-amd64.tar.gz`.
+for example `yamusiq-1.4.1-macos-arm64.tar.gz` and `yamusiq-1.4.1-linux-amd64.tar.gz`.
 
 ```sh
 # Native bundle and archive smoke test in a temporary directory; no account/audio:
