@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build-macos:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -71,19 +71,18 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$version"
 
       - name: Build and smoke-test Linux archive
-        run: sh scripts/dist-linux.sh "${{ matrix.arch }}" "$RUNNER_TEMP/release-dist"
+        run: sh scripts/dist-linux.sh "${{ matrix.arch }}" "$PWD/release-dist"
 
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux-${{ matrix.arch }}
-          path: |
-            ${{ runner.temp }}/release-dist/*.tar.gz
-            ${{ runner.temp }}/release-dist/*.sha256
+          # Use a workspace-relative directory: runner.temp differs inside containers.
+          path: release-dist/
           if-no-files-found: error
 
   publish:
     needs: [build-macos, build-linux]
-    runs-on: macos-14
+    runs-on: macos-15
     permissions:
       contents: write
     steps:
