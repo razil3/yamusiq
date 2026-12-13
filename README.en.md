@@ -7,11 +7,13 @@
 [![Rust](docs/badges/rust.svg)](https://www.rust-lang.org/)
 [![crates.io](docs/badges/cargo.svg)](https://crates.io/crates/yamusiq)
 
-[Русский](README.md) · **Version 1.4.1**
+[Русский](README.md) · **Version 1.5.0**
 
 Keyboard-first Yandex Music terminal client for macOS (Apple Silicon / Intel) and Linux (amd64 / arm64).
 
-![yamusiq — the player in the terminal](docs/preview_ru.png)
+![yamusiq — color themes and interface](docs/fullscreen.png)
+
+![yamusiq — fullscreen player with lyrics](docs/themes.png)
 
 ## Quick install
 
@@ -68,7 +70,7 @@ Rerun the same install command to update. Your settings and music library are pr
 
 | Variable | Purpose |
 | --- | --- |
-| `YAMUSIQ_VERSION=v1.4.1` | Install a specific release instead of the latest |
+| `YAMUSIQ_VERSION=v1.5.0` | Install a specific release instead of the latest |
 | `YAMUSIQ_BIN_DIR` | Directory for the `yamusiq` command |
 | `YAMUSIQ_APP_DIR` | Parent directory for the macOS `.app` or Linux installations |
 | `YAMUSIQ_INSTALL_DEPS=1` / `0` | Allow / refuse missing dependency installation without a prompt |
@@ -76,7 +78,7 @@ Rerun the same install command to update. Your settings and music library are pr
 With `curl … | sh`, set variables on the `sh` command, for example:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | YAMUSIQ_VERSION=v1.4.1 sh
+curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | YAMUSIQ_VERSION=v1.5.0 sh
 ```
 
 The installer does not install Homebrew itself; visit [brew.sh](https://brew.sh/)
@@ -204,10 +206,10 @@ cd yamusiq
 cargo run --release --locked
 ```
 
-Install the published 1.4.1 release from crates.io with Cargo:
+Install the published 1.5.0 release from crates.io with Cargo:
 
 ```sh
-cargo install yamusiq --version 1.4.1 --locked
+cargo install yamusiq --version 1.5.0 --locked
 ```
 
 Plain `cargo run` / `cargo install` support commands and seeking but not
@@ -230,7 +232,7 @@ Local builds and release CI use the same pipeline: `dist.sh` → `pack.sh` →
 `yamusiq`. Run `./yamusiq` from an extracted archive, keeping the adjacent `.app`.
 
 Every archive follows one naming scheme, `yamusiq-<version>-<os>-<arch>.tar.gz`:
-for example `yamusiq-1.4.1-macos-arm64.tar.gz` and `yamusiq-1.4.1-linux-amd64.tar.gz`.
+for example `yamusiq-1.5.0-macos-arm64.tar.gz` and `yamusiq-1.5.0-linux-amd64.tar.gz`.
 
 ```sh
 # Native bundle and archive smoke test in a temporary directory; no account/audio:
@@ -276,3 +278,33 @@ Tests: `cargo test --locked`; lint: `cargo clippy --locked --all-targets -- -D w
 - `src/i18n.rs` — Russian (default) and English UI text, Russian plurals, ЙЦУКЕН→QWERTY hotkey mapping;
 - `src/ui/` — rendering: `mod.rs` (layout and panels), `visualizer.rs` (visualiser and lyrics overlay), `parts.rs` (header, bands, meters, card), `home.rs` (Home cards);
 - `src/testing/` — in-memory fake catalogue with original lyrics, compiled only for tests.
+
+### Color themes (1.5.0)
+
+Four additional True Color themes: `teal`, `magenta`, `amber`, `red`.
+Press `Shift+t` to cycle; `graphite` remains the default.
+Preview with `YAMUSIQ_THEME=amber cargo run --release`.
+The choice is saved in the `theme` field of `~/.config/yamusiq/config.json`.
+Reference palettes retain their original subdued brightness. Terminal window
+transparency and color corrections may change their appearance.
+
+### Fullscreen player (1.5.0)
+
+`Shift+f` opens a borderless player with a large centered cover. When lyrics
+are enabled (`y`), the cover and lyrics share equal halves.
+The visualizer stays behind the artwork, with the same bright live trace as in normal mode.
+
+Below: playback state, position/duration, and title with a heart when liked.
+Only `Space`, `L` (the playing track), `←` / `→` (±5 seconds),
+`Shift+←` / `Shift+→` and `b` / `n` (previous / next),
+`v` (visualizer), `y` (lyrics), and `+` / `−` (volume in 5% steps; `=` also increases) are active.
+`Esc` / `F` return to the previous browser view; `q` / `Ctrl+C` quit the app.
+`i` changes language. Neither `q` nor `i` is shown in the footer hints.
+The theme is changed outside fullscreen. Muted footer hints wrap on narrow screens.
+Both playback headers use `Title - Artist`. The visualizer updates at about 25 Hz
+in both modes. Liking the playing track triggers an eight-second fade from waves
+to hearts and back.
+
+Help (`?`, `h`, `F1`) is wider and grouped by context. Scroll with `↑↓` / `j k`,
+`PgUp` / `PgDn`, or `Home` / `End`. The frequency column and its three meters
+are removed; library navigation and track data remain.

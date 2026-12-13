@@ -23,13 +23,38 @@ use crate::service::MusicService;
 pub enum Theme {
     #[default]
     Graphite,
+    Teal,
+    Magenta,
+    Amber,
+    Red,
 }
 
 impl Theme {
+    pub const ALL: [Self; 5] = [Self::Graphite, Self::Teal, Self::Magenta, Self::Amber, Self::Red];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Graphite => "graphite",
+            Self::Teal => "teal",
+            Self::Magenta => "magenta",
+            Self::Amber => "amber",
+            Self::Red => "red",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        let index = Self::ALL.iter().position(|theme| *theme == self).unwrap_or(0);
+        Self::ALL[(index + 1) % Self::ALL.len()]
+    }
+
     /// Resolve a theme name from the config.
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
             "graphite" => Some(Self::Graphite),
+            "teal" => Some(Self::Teal),
+            "magenta" => Some(Self::Magenta),
+            "amber" => Some(Self::Amber),
+            "red" => Some(Self::Red),
             _ => None,
         }
     }
@@ -38,12 +63,42 @@ impl Theme {
     pub fn palette(self) -> Palette {
         match self {
             Self::Graphite => PALETTE,
+            // Display P3 reference samples converted to sRGB (docs/themes.md). Keep
+            // their deliberately subdued contrast; do not normalize to ANSI.
+            Self::Teal => Palette {
+                bg: Color::Rgb(1, 25, 24), line: Color::Rgb(4, 45, 43),
+                accent: Color::Rgb(3, 141, 136), fill: Color::Rgb(2, 36, 34),
+                text: Color::Rgb(1, 107, 103), muted: Color::Rgb(4, 71, 68),
+                glow: Color::Rgb(3, 57, 55),
+                artwork_low: Color::Rgb(1, 25, 24), artwork_high: Color::Rgb(1, 107, 103),
+            },
+            Self::Magenta => Palette {
+                bg: Color::Rgb(46, 2, 11), line: Color::Rgb(75, 3, 35),
+                accent: Color::Rgb(217, 0, 153), fill: Color::Rgb(61, 3, 23),
+                text: Color::Rgb(166, 4, 111), muted: Color::Rgb(114, 3, 67),
+                glow: Color::Rgb(93, 4, 51),
+                artwork_low: Color::Rgb(46, 2, 11), artwork_high: Color::Rgb(166, 4, 111),
+            },
+            Self::Amber => Palette {
+                bg: Color::Rgb(17, 10, 3), line: Color::Rgb(68, 40, 8),
+                accent: Color::Rgb(255, 110, 0), fill: Color::Rgb(39, 23, 7),
+                text: Color::Rgb(225, 113, 0), muted: Color::Rgb(134, 77, 0),
+                glow: Color::Rgb(102, 59, 0),
+                artwork_low: Color::Rgb(17, 10, 3), artwork_high: Color::Rgb(225, 113, 0),
+            },
+            Self::Red => Palette {
+                bg: Color::Rgb(6, 6, 9), line: Color::Rgb(66, 41, 0),
+                accent: Color::Rgb(255, 0, 0), fill: Color::Rgb(30, 30, 6),
+                text: Color::Rgb(255, 0, 0), muted: Color::Rgb(157, 21, 0),
+                glow: Color::Rgb(112, 35, 0),
+                artwork_low: Color::Rgb(6, 6, 9), artwork_high: Color::Rgb(255, 0, 0),
+            },
         }
     }
 }
 
-/// The one palette: graphite field, light-grey copy, thin dim line-work and
-/// warm white reserved for whatever is live.
+/// Semantic colors shared by every screen, including artwork and afterglow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
     pub bg: Color,
     pub line: Color,
@@ -51,6 +106,24 @@ pub struct Palette {
     pub fill: Color,
     pub text: Color,
     pub muted: Color,
+    pub glow: Color,
+    pub artwork_low: Color,
+    pub artwork_high: Color,
+}
+
+impl Palette {
+    /// The cover decoder emits shades in 16..=224. Preserve its dot mask and
+    /// luminance detail, but map ink and paper into the selected theme.
+    pub fn artwork(&self, shade: u8) -> Color {
+        let (Color::Rgb(lr, lg, lb), Color::Rgb(hr, hg, hb)) = (self.artwork_low, self.artwork_high) else {
+            return self.text;
+        };
+        let t = i32::from(shade.clamp(16, 224) - 16);
+        let mix = |low: u8, high: u8| {
+            (i32::from(low) + (i32::from(high) - i32::from(low)) * t / 208) as u8
+        };
+        Color::Rgb(mix(lr, hr), mix(lg, hg), mix(lb, hb))
+    }
 }
 
 pub const PALETTE: Palette = Palette {
@@ -60,6 +133,9 @@ pub const PALETTE: Palette = Palette {
     fill: Color::Rgb(36, 36, 41),
     text: Color::Rgb(172, 172, 168),
     muted: Color::Rgb(104, 104, 110),
+    glow: Color::Rgb(78, 78, 84),
+    artwork_low: Color::Rgb(16, 16, 16),
+    artwork_high: Color::Rgb(224, 224, 224),
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,6 +320,7 @@ pub enum Status {
     Unliked(String),
     ArtistNeedTrack,
     Lang,
+    Theme(Theme),
     Lyrics(bool),
     Quality(Quality),
     Saving(String),
@@ -312,6 +389,9 @@ impl Status {
             Self::Unliked(s) => fill(t.st_unliked, &[s]),
             Self::ArtistNeedTrack => t.st_artist_need_track.into(),
             Self::Lang => fill(t.st_lang, &[t.lang_name]),
+            Self::Theme(theme) => format!("{} · {}", match lang {
+                Lang::Ru => "Тема", Lang::En => "Theme", Lang::Ja => "テーマ",
+            }, theme.id()),
             Self::Lyrics(on) => if *on { t.st_lyrics_on.into() } else { t.st_lyrics_off.into() },
             Self::StreamFailed(e) => fill(t.st_stream_failed, &[e]),
             Self::SessionRestored(title) => fill(t.st_session_restored, &[title]),
@@ -507,6 +587,10 @@ pub struct App {
     pub volume: u8,
     pub visualizer: bool,
     pub help: bool,
+    pub help_scroll: usize,
+    pub fullscreen: bool,
+    /// Transient, track-bound feedback; never persisted or tied to audio time.
+    pub like_effect: Option<(String, Instant)>,
     pub focus: Focus,
     pub section: usize,
     /// `Some` while the search prompt is open.
@@ -632,6 +716,9 @@ impl App {
             volume,
             visualizer: true,
             help: false,
+            help_scroll: 0,
+            fullscreen: false,
+            like_effect: None,
             focus: Focus::Nav,
             section: 0,
             query: None,
@@ -805,6 +892,33 @@ impl App {
             self.should_quit = true;
             return;
         }
+        if self.fullscreen {
+            // Fullscreen is a playback-only surface. Never route keys into
+            // the hidden browser, downloads, dialogs or preference controls.
+            if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) { return; }
+            match code {
+                KeyCode::Esc | KeyCode::Char('F') => self.fullscreen = false,
+                KeyCode::Char('q') => self.should_quit = true,
+                KeyCode::Char('+') | KeyCode::Char('=') => self.change_volume(5),
+                KeyCode::Char('-') => self.change_volume(-5),
+                KeyCode::Char(' ') => self.toggle_pause(),
+                KeyCode::Char('L') => self.toggle_like(),
+                KeyCode::Char('v') => { self.visualizer = !self.visualizer; self.like_effect = None; },
+                KeyCode::Char('i') => { self.lang = self.lang.toggle(); self.status = Status::Lang; },
+                KeyCode::Char('y') => {
+                    self.show_lyrics = !self.show_lyrics;
+                    self.status = Status::Lyrics(self.show_lyrics);
+                }
+                KeyCode::Left if key.modifiers.contains(KeyModifiers::SHIFT) => self.previous(),
+                KeyCode::Right if key.modifiers.contains(KeyModifiers::SHIFT) => self.advance(true),
+                KeyCode::Left => self.seek_by(-5),
+                KeyCode::Right => self.seek_by(5),
+                KeyCode::Char('n') => self.advance(true),
+                KeyCode::Char('b') => self.previous(),
+                _ => {}
+            }
+            return;
+        }
         if self.mode_dialog.is_some() {
             self.on_mode_key(code);
             return;
@@ -839,8 +953,18 @@ impl App {
         if self.help {
             if matches!(code, KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('h') | KeyCode::F(1) | KeyCode::Enter) {
                 self.help = false;
-            } else if code == KeyCode::Char('q') {
-                self.should_quit = true;
+            } else {
+                let last = self.lang.t().help.len().saturating_sub(1);
+                match code {
+                    KeyCode::Down | KeyCode::Char('j') => self.help_scroll = (self.help_scroll + 1).min(last),
+                    KeyCode::Up | KeyCode::Char('k') => self.help_scroll = self.help_scroll.saturating_sub(1),
+                    KeyCode::PageDown => self.help_scroll = (self.help_scroll + 8).min(last),
+                    KeyCode::PageUp => self.help_scroll = self.help_scroll.saturating_sub(8),
+                    KeyCode::Home => self.help_scroll = 0,
+                    KeyCode::End => self.help_scroll = last,
+                    KeyCode::Char('q') => self.should_quit = true,
+                    _ => {}
+                }
             }
             return;
         }
@@ -861,7 +985,12 @@ impl App {
             }
             KeyCode::Char('a') => self.set_mode(PlaybackMode::All),
             KeyCode::Char('r') => self.set_mode(PlaybackMode::Random),
-            KeyCode::Char('v') => self.visualizer = !self.visualizer,
+            KeyCode::Char('F') => self.fullscreen = true,
+            KeyCode::Char('T') => {
+                self.theme = self.theme.next();
+                self.status = Status::Theme(self.theme);
+            }
+            KeyCode::Char('v') => { self.visualizer = !self.visualizer; self.like_effect = None; },
             KeyCode::Char('y') => {
                 self.show_lyrics = !self.show_lyrics;
                 self.status = Status::Lyrics(self.show_lyrics);
@@ -900,7 +1029,7 @@ impl App {
             KeyCode::Char('L') => self.toggle_like(),
             KeyCode::Char('D') if self.is_playlist_list() => self.delete_playlist(),
             KeyCode::Char('D') => self.save_or_remove(),
-            KeyCode::Char('?') | KeyCode::Char('h') | KeyCode::F(1) => self.help = true,
+            KeyCode::Char('?') | KeyCode::Char('h') | KeyCode::F(1) => { self.help = true; self.help_scroll = 0; },
             KeyCode::Char('f') | KeyCode::Char('/') => {
                 self.query = Some(String::new());
                 self.status = Status::SearchOpen;
@@ -2066,6 +2195,7 @@ impl App {
     }
 
     fn play_at(&mut self, pos: Option<usize>) {
+        self.like_effect = None;
         self.pause_when_ready &= self.likes_waiting || self.radio_waiting;
         self.play_requested_at = Some(Instant::now());
         self.likes_waiting = false;
@@ -2413,7 +2543,9 @@ impl App {
             return; // a normal track request is pending; preserve that queue too
         }
         if self.player.state() == PlayerState::Stopped {
-            if self.selected_track().is_some() {
+            if self.fullscreen {
+                if self.current_track().is_some() { self.play_at(self.queue_pos); }
+            } else if self.selected_track().is_some() {
                 self.play_from_list();
             }
             return;
@@ -2465,7 +2597,8 @@ impl App {
     }
 
     fn toggle_like(&mut self) {
-        let source = self.selected_track().or_else(|| self.current_track());
+        let source = if self.fullscreen { self.current_track() }
+            else { self.selected_track().or_else(|| self.current_track()) };
         let Some(track) = source.cloned() else {
             self.status = Status::NothingToLike;
             return;
@@ -2477,11 +2610,21 @@ impl App {
         if self.net.liking(&track.id) { return; }
         if self.list == ListKind::Likes { self.net.cancel_likes_list(); }
         let liked = !track.liked;
+        self.like_effect = if liked && self.visualizer { Some((track.id.clone(), Instant::now())) } else { None };
         // Flip the mark now and reconcile when the answer lands: a like is a
         // small action and waiting for the network would make it feel broken.
         self.apply_like(&track.id, liked);
         self.status = if liked { Status::Liked(track.title) } else { Status::Unliked(track.title) };
         self.net.post(Job::Like { track_id: track.id, liked });
+    }
+
+    /// Seconds into the eight-second effect, only for the still-liked track.
+    pub fn like_effect_elapsed(&self) -> Option<f64> {
+        if !self.visualizer { return None; }
+        let (id, start) = self.like_effect.as_ref()?;
+        let track = self.current_track()?;
+        let elapsed = start.elapsed().as_secs_f64();
+        (track.id == *id && track.liked && elapsed < 8.0).then_some(elapsed)
     }
 
     /// Sets the like mark everywhere the track appears (queue and any list).
@@ -2840,6 +2983,7 @@ impl App {
 
     pub fn tick(&mut self) {
         while self.collect_job() {}
+        if self.like_effect.is_some() && self.like_effect_elapsed().is_none() { self.like_effect = None; }
         self.home.poll_covers();
         if self.list == ListKind::Likes
             && (self.entries.is_empty() || (self.focus == Focus::List && self.selected.saturating_add(likes::PREFETCH + 1) >= self.entries.len()))
@@ -2894,7 +3038,7 @@ impl App {
             let d = target - view.scroll;
             view.scroll = if d.abs() < 0.02 { target } else { view.scroll + d * 0.35 };
         }
-        if self.last_tick.elapsed() >= Duration::from_millis(90) {
+        if self.last_tick.elapsed() >= Duration::from_millis(40) {
             self.last_tick = Instant::now();
             self.frame = self.frame.wrapping_add(1);
             let state = self.player.state();
@@ -3118,6 +3262,202 @@ mod tests {
         a.apply_mode(Mode::Local, Box::new(crate::mode::LocalService::new()));
         assert!(a.path_dialog.is_some());
         assert_ne!(a.list, ListKind::Cached);
+    }
+
+    #[test]
+    fn like_effect_in_both_modes_follows_a_successful_like_on_this_track() {
+        for (fullscreen, reject) in [(false, false), (false, true), (true, false), (true, true)] {
+            let fake = if reject { FakeService::default().reject_likes() } else { FakeService::default() };
+            let mut a = App::new(Box::new(fake), Box::new(SimPlayer::default()), Lang::Ru, Theme::Graphite);
+            press_wait(&mut a, KeyCode::Char('w'));
+            press_wait(&mut a, KeyCode::Enter);
+            assert!(!a.current_track().unwrap().liked);
+            a.fullscreen = fullscreen;
+            press(&mut a, KeyCode::Char('L'));
+            assert!(a.like_effect_elapsed().is_some());
+            settle(&mut a);
+            assert_eq!(a.like_effect_elapsed().is_some(), !reject);
+            if reject { continue; }
+            press_wait(&mut a, KeyCode::Char('L'));
+            assert!(a.like_effect_elapsed().is_none());
+            press_wait(&mut a, KeyCode::Char('L'));
+            assert!(a.like_effect_elapsed().is_some());
+            a.like_effect.as_mut().unwrap().1 -= Duration::from_secs(9);
+            a.tick();
+            assert!(a.like_effect.is_none());
+            press_wait(&mut a, KeyCode::Char('L'));
+            press(&mut a, KeyCode::Char('v'));
+            press_wait(&mut a, KeyCode::Char('L'));
+            assert!(a.like_effect.is_none(), "disabled visualizer must stay disabled");
+            press(&mut a, KeyCode::Char('v'));
+            press_wait(&mut a, KeyCode::Char('L'));
+            press_wait(&mut a, KeyCode::Char('L'));
+            assert!(a.like_effect_elapsed().is_some());
+            press_wait(&mut a, KeyCode::Char('n'));
+            assert!(a.like_effect.is_none(), "track change cancels effect");
+        }
+    }
+
+    #[test]
+    fn visualizer_update_interval_is_the_same_in_both_modes() {
+        for fullscreen in [false, true] {
+            let mut a = app();
+            a.fullscreen = fullscreen;
+            a.last_tick = Instant::now() - Duration::from_millis(20);
+            let frame = a.frame;
+            a.tick();
+            assert_eq!(a.frame, frame);
+            a.last_tick = Instant::now() - Duration::from_millis(45);
+            a.tick();
+            assert_eq!(a.frame, frame + 1);
+        }
+    }
+
+    #[test]
+    fn fullscreen_volume_keys_adjust_and_clamp_volume() {
+        let mut a = app();
+        press(&mut a, KeyCode::Char('F'));
+        let initial = a.volume;
+        press(&mut a, KeyCode::Char('+'));
+        assert_eq!(a.volume, initial + 5);
+        press(&mut a, KeyCode::Char('-'));
+        assert_eq!(a.volume, initial);
+        press(&mut a, KeyCode::Char('='));
+        assert_eq!(a.volume, initial + 5);
+        for _ in 0..30 { press(&mut a, KeyCode::Char('+')); }
+        assert_eq!(a.volume, 100);
+        for _ in 0..30 { press(&mut a, KeyCode::Char('-')); }
+        assert_eq!(a.volume, 0);
+        assert!(a.fullscreen && !a.should_quit);
+    }
+
+    #[test]
+    fn fullscreen_quit_key_exits_the_application() {
+        let mut a = app();
+        press(&mut a, KeyCode::Char('F'));
+        press(&mut a, KeyCode::Char('q'));
+        assert!(a.should_quit);
+    }
+
+    #[test]
+    fn fullscreen_keys_are_isolated_and_like_the_playing_track() {
+        let mut a = app();
+        press_wait(&mut a, KeyCode::Char('l'));
+        press_wait(&mut a, KeyCode::Enter);
+        press(&mut a, KeyCode::Down);
+        let current = a.current_track().unwrap().clone();
+        let selected = a.selected_track().unwrap().clone();
+        assert_ne!(current.id, selected.id);
+        let browser = (a.list.clone(), a.selected, a.focus, a.section);
+        let prefs = (a.volume, a.theme, a.lang, a.visualizer, a.show_lyrics, a.quality_pref, a.mode);
+        press(&mut a, KeyCode::Char('F'));
+        assert!(a.fullscreen);
+        for code in [KeyCode::Char('?'), KeyCode::Char('f'),
+            KeyCode::Char('D'), KeyCode::Char('P'), KeyCode::Char('N'), KeyCode::Char('m'),
+            KeyCode::Char('T'),
+            KeyCode::Char('o'), KeyCode::Char('c'), KeyCode::Tab, KeyCode::Down,
+            KeyCode::Enter] { press(&mut a, code); }
+        assert!(!a.should_quit && !a.help && a.query.is_none());
+        assert!(a.playlist_dialog.is_none() && a.playlist_picker.is_none() && a.mode_dialog.is_none());
+        assert_eq!(prefs, (a.volume, a.theme, a.lang, a.visualizer, a.show_lyrics, a.quality_pref, a.mode));
+        let lang = a.lang;
+        for _ in 0..3 { press(&mut a, KeyCode::Char('i')); }
+        assert_eq!(a.lang, lang);
+        for code in ['v', 'y'] {
+            press(&mut a, KeyCode::Char(code));
+            assert!(!(if code == 'v' { a.visualizer } else { a.show_lyrics }));
+            press(&mut a, KeyCode::Char(code));
+            assert!(if code == 'v' { a.visualizer } else { a.show_lyrics });
+        }
+        press_wait(&mut a, KeyCode::Char('L'));
+        assert_eq!(a.current_track().unwrap().liked, !current.liked);
+        assert_eq!(a.selected_track().unwrap().liked, selected.liked);
+        press(&mut a, KeyCode::Char(' '));
+        assert_eq!(a.player.state(), PlayerState::Paused);
+        a.player.seek(Duration::from_secs(20));
+        press(&mut a, KeyCode::Right);
+        assert_eq!(a.player.position(), Duration::from_secs(25));
+        press(&mut a, KeyCode::Left);
+        assert_eq!(a.player.position(), Duration::from_secs(20));
+        a.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+        settle(&mut a);
+        assert_eq!(a.queue_pos, Some(1));
+        a.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        settle(&mut a);
+        assert_eq!(a.queue_pos, Some(0));
+        press_wait(&mut a, KeyCode::Char('n'));
+        assert_eq!(a.queue_pos, Some(1));
+        press_wait(&mut a, KeyCode::Char('b'));
+        assert_eq!(a.queue_pos, Some(0));
+        press(&mut a, KeyCode::Esc);
+        assert!(!a.fullscreen && !a.should_quit);
+        assert_eq!(browser, (a.list.clone(), a.selected, a.focus, a.section));
+    }
+
+    #[test]
+    fn fullscreen_does_not_start_hidden_selection_and_emergency_exit_works() {
+        let mut a = app();
+        press_wait(&mut a, KeyCode::Char('l'));
+        assert!(a.selected_track().is_some());
+        press(&mut a, KeyCode::Char('А')); // F in the Russian layout.
+        assert!(a.fullscreen);
+        press(&mut a, KeyCode::Char(' '));
+        assert!(a.current_track().is_none());
+        assert_eq!(a.player.state(), PlayerState::Stopped);
+        press(&mut a, KeyCode::Char('F'));
+        assert!(!a.fullscreen);
+        press(&mut a, KeyCode::Char('f'));
+        press(&mut a, KeyCode::Char('F'));
+        assert!(!a.fullscreen && a.query.as_deref() == Some("F"));
+        press(&mut a, KeyCode::Esc);
+        press(&mut a, KeyCode::Char('F'));
+        a.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(a.should_quit);
+    }
+
+    #[test]
+    fn help_scrolls_to_every_entry_and_reopens_at_the_start() {
+        let mut a = app();
+        press(&mut a, KeyCode::Char('?'));
+        for i in 1..a.lang.t().help.len() {
+            press(&mut a, KeyCode::Down);
+            assert_eq!(a.help_scroll, i);
+        }
+        press(&mut a, KeyCode::PageDown);
+        assert_eq!(a.help_scroll, a.lang.t().help.len() - 1);
+        press(&mut a, KeyCode::PageUp);
+        assert_eq!(a.help_scroll, a.lang.t().help.len() - 9);
+        press(&mut a, KeyCode::Home);
+        assert_eq!(a.help_scroll, 0);
+        press(&mut a, KeyCode::End);
+        assert_eq!(a.help_scroll, a.lang.t().help.len() - 1);
+        press(&mut a, KeyCode::Esc);
+        press(&mut a, KeyCode::F(1));
+        assert!(a.help && a.help_scroll == 0);
+        assert!(!a.fullscreen && !a.should_quit);
+    }
+
+    #[test]
+    fn themes_round_trip_cycle_and_preserve_graphite_artwork() {
+        let mut a = app();
+        for theme in Theme::ALL {
+            assert_eq!(Theme::from_id(theme.id()), Some(theme));
+            assert_eq!(a.theme, theme);
+            press(&mut a, KeyCode::Char('T'));
+            assert_eq!(a.theme, theme.next());
+            let p = theme.palette();
+            assert_eq!(p.artwork(16), p.artwork_low);
+            assert_eq!(p.artwork(224), p.artwork_high);
+        }
+        assert_eq!(a.theme, Theme::Graphite);
+        for shade in 16..=224 {
+            assert_eq!(PALETTE.artwork(shade), Color::Rgb(shade, shade, shade));
+        }
+        assert_eq!(Theme::from_id("unknown"), None);
+        press(&mut a, KeyCode::Char('f'));
+        press(&mut a, KeyCode::Char('T'));
+        assert_eq!(a.theme, Theme::Graphite, "typing must not switch theme");
+        assert_eq!(a.query.as_deref(), Some("T"));
     }
 
     fn app() -> App {

@@ -1,6 +1,6 @@
-//! Rendering — a calm monochrome terminal printout.
+//! Rendering — a restrained, palette-driven terminal player.
 //!
-//! Design rules: graphite field, light-grey copy, pure white reserved for
+//! Design rules: theme field and ink, brightest accent reserved for
 //! whatever is live; only the two primary screens (visualiser, track table)
 //! are framed, everything else is an open section (title rule, content, key
 //! hints); thin line-work instead of solid blocks; sentence-case labels.
@@ -8,6 +8,8 @@
 mod parts;
 mod home;
 mod visualizer;
+mod fullscreen;
+mod like_effect;
 
 use ratatui::{
     buffer::Buffer,
@@ -29,6 +31,11 @@ pub fn draw(frame: &mut Frame, app: &App) {
     let p = &app.theme.palette();
     let area = frame.area();
     frame.render_widget(Block::default().style(Style::default().bg(p.bg).fg(p.text)), area);
+
+    if app.fullscreen {
+        fullscreen::draw(frame, area, app, p);
+        return;
+    }
 
     let bottom_h = match area.height {
         22.. => 3,
@@ -161,11 +168,10 @@ fn panel(frame: &mut Frame, area: Rect, label: &str, hint: &str, focused: bool, 
 // ── main grid ────────────────────────────────────────────────────────────────
 
 fn draw_main(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
-    let b = (area.width / 5).clamp(18, 28);
     let c = (area.width * 27 / 100).clamp(22, 38);
     let cols = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Fill(1), Constraint::Length(b), Constraint::Length(c)])
+        .constraints([Constraint::Fill(1), Constraint::Length(c)])
         .spacing(3)
         .split(area);
 
@@ -178,25 +184,16 @@ fn draw_main(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     visualizer::draw(frame, a[0], app, p);
     draw_list(frame, a[1], app, p);
 
-    // Column B: frequency bands over three meters.
-    let bcol = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(6), Constraint::Length(3), Constraint::Length(3), Constraint::Length(3)])
-        .spacing(1)
-        .split(cols[1]);
     let t = app.lang.t();
-    let inner = hud_panel(frame, bcol[0], t.lbl_bands, t.hint_bands, false, p);
-    parts::bands(frame, inner, app, p);
-    draw_meters(frame, [bcol[1], bcol[2], bcol[3]], app, p);
 
-    // Column C: library and track card.
+    // Library and track card; the former meter column belongs to the music now.
     let ccol = Layout::default()
         .direction(Direction::Vertical)
         // The section nav keeps its full height; the track card below yields
         // first and cuts its tail on a short terminal.
         .constraints([Constraint::Length(app.visible_sections().len() as u16 + 2), Constraint::Min(0)])
         .spacing(1)
-        .split(cols[2]);
+        .split(cols[1]);
     draw_library(frame, ccol[0], app, p);
     let inner = hud_panel(frame, ccol[1], t.lbl_info, t.hint_info, false, p);
     parts::info(frame, inner, app, p);
@@ -348,26 +345,6 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let mut state = ListState::default().with_selected(Some(app.selected));
     let body = Rect { y: inner.y + 1, height: inner.height - 1, ..inner };
     frame.render_stateful_widget(List::new(items).highlight_style(highlight).highlight_symbol("› "), body, &mut state);
-}
-
-fn draw_meters(frame: &mut Frame, areas: [Rect; 3], app: &App, p: &Palette) {
-    let t = app.lang.t();
-    let tracks: Vec<_> = app.entries.iter().filter_map(|e| if let Entry::Track(tr) = e { Some(tr) } else { None }).collect();
-    let pct = |k: usize| if tracks.is_empty() { 0 } else { k * 100 / tracks.len() };
-    let liked = pct(tracks.iter().filter(|tr| tr.liked).count());
-    let cached = pct(tracks.iter().filter(|tr| app.is_saved(tr)).count());
-    let (qpos, qlen) = (app.queue_pos.map_or(0, |i| i + 1), app.queue.len());
-    let meters = [
-        (fill(t.lbl_queue, &[&format!("{qpos}/{qlen}")]), t.hint_queue, if qlen == 0 { 0.0 } else { qpos as f64 / qlen as f64 }),
-        (fill(t.lbl_liked, &[&liked.to_string()]), t.hint_liked, liked as f64 / 100.0),
-        (fill(t.lbl_cached, &[&cached.to_string()]), t.hint_cached, cached as f64 / 100.0),
-    ];
-    for (area, (label, hint, ratio)) in areas.into_iter().zip(meters) {
-        let inner = hud_panel(frame, area, &label, hint, false, p);
-        if inner.height > 0 {
-            parts::thin_bar(frame.buffer_mut(), Rect { height: 1, ..inner }, ratio, p);
-        }
-    }
 }
 
 fn draw_library(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
@@ -639,45 +616,45 @@ fn draw_mode_dialog(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
 
 fn draw_help(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let t = app.lang.t();
-    let help_len = t.help.len();
-    let w = area.width.min(64);
-    let h = area.height.min(help_len as u16 + 4);
+    let w = area.width.min(104);
+    let h = area.height.saturating_sub(u16::from(area.height > 8) * 2);
     let popup = Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h };
     frame.render_widget(Clear, popup);
-    let inner = framed_panel(frame, popup, t.lbl_help, t.hint_help, true, p);
-    let key_w = t.help.iter().map(|(k, _)| text_width(k)).max().unwrap_or(0);
-    // The key column is " {k:<key_w$}  " = 1 + key_w + 2 = key_w + 3 chars.
-    let desc_max = usize::from(inner.width).saturating_sub(key_w + 3);
-    let mut lines = vec![Line::from("")];
-    for (k, d) in t.help {
-        if k.is_empty() {
-            let wrapped = wrap_text(d, desc_max);
-            for line in &wrapped {
-                lines.push(Line::from(Span::styled(
-                    format!(" {line}"),
-                    Style::default().fg(p.muted).add_modifier(Modifier::ITALIC),
-                )));
+    let title = format!("{} · {}/{}", quiet(t.lbl_help), app.help_scroll + 1, t.help.len());
+    let inner = framed_panel(frame, popup, &title, t.hint_help, true, p);
+    let key_w = t.help.iter().map(|(k, _)| text_width(k)).max().unwrap_or(0)
+        .min(usize::from(inner.width) / 3);
+    let desc_max = usize::from(inner.width).saturating_sub(key_w + 2);
+    let mut lines = Vec::new();
+    // Scroll by entries rather than terminal rows: every wrapped description
+    // remains reachable, even after resizing or changing the UI language.
+    for (i, (key, desc)) in t.help.iter().enumerate().skip(app.help_scroll) {
+        if key.is_empty() {
+            if i != app.help_scroll { lines.push(Line::from("")); }
+            for row in wrap_text(desc, usize::from(inner.width)) {
+                lines.push(Line::from(Span::styled(row, Style::default().fg(p.accent).add_modifier(Modifier::BOLD))));
             }
             continue;
         }
-        let key_str = format!("{k:<key_w$}  ");
-        let key_pad = format!("{:key_w$}  ", "");
-        let wrapped = wrap_text(d, desc_max);
-        for (i, line) in wrapped.iter().enumerate() {
-            if i == 0 {
+        if inner.width < 36 {
+            lines.push(Line::from(Span::styled(*key, Style::default().fg(p.accent).add_modifier(Modifier::BOLD))));
+            for row in wrap_text(desc, usize::from(inner.width)) {
+                lines.push(Line::from(Span::styled(row, Style::default().fg(p.text))));
+            }
+        } else {
+            let keys = wrap_text(key, key_w);
+            let descriptions = wrap_text(desc, desc_max);
+            for row in 0..keys.len().max(descriptions.len()) {
+                let key = keys.get(row).map_or("", String::as_str);
+                let padding = " ".repeat(key_w.saturating_sub(text_width(key)) + 2);
                 lines.push(Line::from(vec![
-                    Span::styled(key_str.clone(), Style::default().fg(p.accent).add_modifier(Modifier::BOLD)),
-                    Span::styled(line.clone(), Style::default().fg(p.text)),
+                    Span::styled(format!("{key}{padding}"), Style::default().fg(p.accent).add_modifier(Modifier::BOLD)),
+                    Span::styled(descriptions.get(row).cloned().unwrap_or_default(), Style::default().fg(p.text)),
                 ]));
-            } else {
-                lines.push(Line::from(Span::styled(
-                    format!("{key_pad}{line}"),
-                    Style::default().fg(p.text),
-                )));
             }
         }
     }
-    frame.render_widget(Paragraph::new(lines), inner);
+    frame.render_widget(Paragraph::new(lines).style(Style::default().bg(p.bg)), inner);
 }
 
 /// Wrap `text` into lines of at most `max_width` display columns.
@@ -734,6 +711,167 @@ mod tests {
 
     fn render(app: &App, w: u16, h: u16) -> String {
         term(app, w, h).backend().buffer().content().iter().map(|c| c.symbol()).collect()
+    }
+
+    #[test]
+    fn fullscreen_artwork_lyrics_and_controls_render_in_all_themes() {
+        let preview = crate::cover::decode(include_bytes!("../../assets/macos/AppIcon.png")).unwrap();
+        let braille = |ch: char| ('\u{2801}'..='\u{28ff}').contains(&ch);
+        for theme in Theme::ALL {
+            let mut a = playing_at(37);
+            a.theme = theme;
+            a.fullscreen = true;
+            a.visualizer = false;
+            a.show_lyrics = false;
+            a.queue[a.queue_pos.unwrap()].liked = true;
+            a.cover_preview = Some((a.current_track().unwrap().id.clone(), preview.clone()));
+            for lang in [Lang::Ru, Lang::En, Lang::Ja] {
+                a.lang = lang;
+                let screen = render(&a, 130, 40);
+                assert!(screen.contains("Static Bloom - Neon Harbor ♥"));
+                assert!(screen.contains("0:37") && screen.contains("Esc / F"));
+                assert!(screen.chars().any(braille), "large cover must be visible");
+                assert!(!screen.contains("y a m u s i q"));
+                assert!(!screen.contains(super::quiet(lang.t().lbl_library).as_str()));
+                assert!(!screen.contains(super::quiet(lang.t().lbl_visualizer).as_str()));
+                a.show_lyrics = true;
+                let terminal = term(&a, 130, 40);
+                let buf = terminal.backend().buffer();
+                let right: String = (0..32).flat_map(|y| (66..130).map(move |x| (x, y)))
+                    .map(|xy| buf[xy].symbol()).collect();
+                assert!(right.contains("light") || right.contains("Static Bloom"), "lyrics or title in right half: {right}");
+                let left_has_cover = (0..32).any(|y| (0..64).any(|x| buf[(x,y)].symbol().chars().any(braille)));
+                assert!(left_has_cover);
+                a.show_lyrics = false;
+                for (w,h) in [(0,0),(1,1),(8,4),(20,6),(40,12),(80,24)] {
+                    let _ = render(&a,w,h);
+                }
+            }
+            a.cover_preview = None;
+            a.visualizer = false;
+            assert!(!render(&a,130,40).chars().any(braille));
+            a.visualizer = true;
+            assert!(render(&a,130,40).chars().any(braille));
+        }
+    }
+
+    #[test]
+    fn fullscreen_like_feedback_restores_waves_and_keeps_controls_readable() {
+        use std::time::Instant;
+        for theme in Theme::ALL {
+            let mut a = playing_at(37);
+            a.theme = theme;
+            a.fullscreen = true;
+            a.show_lyrics = false;
+            a.wave = Some((0..256).map(|i| (i as f32 * 0.1).sin() * 0.3).collect());
+            a.wave_history = std::collections::VecDeque::from(vec![vec![0.1;256],vec![-0.1;256],vec![0.2;256]]);
+            let p = theme.palette();
+            let ordinary = render(&a,130,40);
+            let terminal = term(&a,130,40);
+            assert!(terminal.backend().buffer().content().iter().any(|c| c.fg == p.accent && c.symbol().chars().any(|ch| ('\u{2801}'..='\u{28ff}').contains(&ch))));
+            let id = a.current_track().unwrap().id.clone();
+            a.queue[a.queue_pos.unwrap()].liked = true;
+            a.like_effect = Some((id,Instant::now()-Duration::from_secs(3)));
+            let hearts = render(&a,130,40);
+            assert_ne!(ordinary, hearts);
+            assert!(hearts.contains("Static Bloom - Neon Harbor ♥"));
+            assert!(hearts.contains("Esc / F"));
+            for (w,h) in [(1,1),(20,6),(40,12),(80,24)] { let _ = render(&a,w,h); }
+            a.like_effect.as_mut().unwrap().1 -= Duration::from_secs(8);
+            assert!(a.like_effect_elapsed().is_none());
+            a.visualizer = false;
+            let screen = render(&a,130,40);
+            assert!(!screen.chars().any(|ch| ('\u{2801}'..='\u{28ff}').contains(&ch)));
+        }
+    }
+
+    #[test]
+    fn normal_visualizer_renders_like_hearts_in_every_theme() {
+        for theme in Theme::ALL {
+            let mut a = playing_at(37);
+            a.theme = theme;
+            a.show_lyrics = false;
+            a.queue[a.queue_pos.unwrap()].liked = true;
+            let ordinary = render(&a, 130, 40);
+            a.like_effect = Some((a.current_track().unwrap().id.clone(), std::time::Instant::now() - Duration::from_secs(3)));
+            assert!(a.like_effect_elapsed().is_some());
+            assert_ne!(ordinary, render(&a, 130, 40));
+            a.fullscreen = true;
+            assert!(a.like_effect_elapsed().is_some(), "switching modes preserves the transition");
+        }
+    }
+
+    #[test]
+    fn fullscreen_hints_are_visible_muted_and_wrap_on_narrow_screens() {
+        let mut a = playing_at(37);
+        a.fullscreen = true;
+        for lang in [Lang::Ru, Lang::En, Lang::Ja] {
+            a.lang = lang;
+            for (w, h) in [(80, 24), (130, 40), (200, 60)] {
+                let terminal = term(&a, w, h);
+                let buf = terminal.backend().buffer();
+                let footer: String = (h - h / 3..h).flat_map(|y| (0..w).map(move |x| (x, y)))
+                    .map(|xy| buf[xy].symbol()).collect();
+                for key in ["Space", "L", "←/→", "Shift+←/→", "b/n", "+/−", "v", "y", "Ctrl+C", "Esc / F"] {
+                    assert!(footer.contains(key), "missing {key} in {lang:?} at {w}: {footer}");
+                }
+                assert!(!footer.split_whitespace().any(|word| word == "q" || word == "i"));
+                assert_eq!(buf[(w / 2, h - 1)].fg, a.theme.palette().muted);
+            }
+        }
+    }
+
+    #[test]
+    fn grouped_help_is_reachable_in_all_languages_and_removed_panels_stay_gone() {
+        let mut a = app();
+        for lang in [Lang::Ru, Lang::En, Lang::Ja] {
+            a.lang = lang;
+            let normal = render(&a,160,50);
+            for obsolete in ["Частоты", "Frequencies", "周波数", "Избранное: 0%", "Liked: 0%", "Сохранено: 0%"] {
+                assert!(!normal.contains(obsolete), "removed panel: {obsolete}");
+            }
+            a.help = true;
+            for (i,(key,desc)) in lang.t().help.iter().enumerate() {
+                a.help_scroll = i;
+                let screen = render(&a,130,40);
+                if key.is_empty() { assert!(screen.replace(' ', "").contains(&desc.replace(' ', "")), "missing section {desc}"); }
+                else { assert!(screen.contains(key), "missing key {key}"); }
+            }
+            for (w,h) in [(1,1),(20,6),(40,12),(80,24)] { let _ = render(&a,w,h); }
+            a.help = false;
+        }
+    }
+
+    #[test]
+    fn themes_color_every_screen_without_graphite_leaking() {
+        let preview = crate::cover::decode(include_bytes!("../../assets/macos/AppIcon.png")).unwrap();
+        for theme in Theme::ALL {
+            let mut a = playing_at(37);
+            a.theme = theme;
+            a.cover_preview = Some((a.current_track().unwrap().id.clone(), preview.clone()));
+            let p = theme.palette();
+            for help in [false, true] {
+                a.help = help;
+                for (w, h) in [(1, 1), (40, 12), (130, 40), (200, 60)] {
+                    let terminal = term(&a, w, h);
+                    if theme != Theme::Graphite {
+                        for cell in terminal.backend().buffer().content() {
+                            assert_ne!(cell.fg, PALETTE.accent, "{theme:?} has white ink");
+                            assert_ne!(cell.bg, PALETTE.bg, "{theme:?} has graphite background");
+                        }
+                    }
+                }
+            }
+            a.help = false;
+            assert_eq!(term(&a, 130, 40).backend().buffer()[(0, 0)].bg, p.bg);
+            a.load_home();
+            settle(&mut a);
+            for i in 0..3 { a.home.set_preview(i, preview.clone()); }
+            let terminal = term(&a, 160, 50);
+            if theme != Theme::Graphite {
+                assert!(terminal.backend().buffer().content().iter().all(|c| c.bg == p.bg || c.bg == p.fill));
+            }
+        }
     }
 
     #[test]
@@ -997,7 +1135,7 @@ mod tests {
         let mut a = app();
         let idle = render(&a, 130, 40);
         for needle in [
-            "Визуализатор", "Частоты", "16 кГц", "Данные трека", "Библиотека",
+            "Визуализатор", "Данные трека", "Библиотека",
             "Громкость: 70%", "нет сигнала", "Ничего не играет", "y a m u s i q", "▄█████▄", "справка", "╭",
         ] {
             assert!(idle.contains(needle), "missing {needle:?}");
@@ -1036,7 +1174,7 @@ mod tests {
         };
         assert!(row(&a, 0).contains('▶'));
         assert!(row(&a, 1).contains("Static Bloom"), "header follows playback, not list selection");
-        assert!(!row(&a, 1).contains("Neon Harbor"));
+        assert!(row(&a, 1).contains("Static Bloom - Neon Harbor"));
         let progress = row(&a, 2);
         assert!(progress.contains("0:42"));
         assert!(progress.contains("3:07"));
@@ -1439,7 +1577,7 @@ mod tests {
             let wide = render(&a, 160, 50);
             for kind in crate::home::Kind::ALL { assert!(wide.contains(kind.title(lang)), "{wide}"); }
             assert!(wide.contains("‹ 2 / 3 ›"));
-            let narrow = render(&a, 96, 28);
+            let narrow = render(&a, 70, 28);
             assert!(narrow.contains("2 / 3"));
             assert!(!narrow.contains("1 / 3"));
             for (w, h) in [(1, 1), (20, 6), (40, 12), (60, 20), (80, 24), (130, 40), (200, 60)] {
@@ -1507,11 +1645,20 @@ mod tests {
     fn dump_screen() {
         let at = std::env::var("YAMUSIQ_DUMP_AT").ok().and_then(|s| s.parse().ok()).unwrap_or(37);
         let mut a = playing_at(at);
+        if let Ok(theme) = std::env::var("YAMUSIQ_THEME") {
+            a.theme = Theme::from_id(&theme).expect("known preview theme");
+        }
         if let Ok(path) = std::env::var("YAMUSIQ_PREVIEW_IMAGE") {
             let bytes = std::fs::read(path).unwrap();
             let id = a.current_track().unwrap().id.clone();
             a.cover_preview = crate::media::preview_for_test(&bytes).map(|preview| (id, preview));
             a.quality = Some("FLAC · lossless".into());
+        }
+        a.fullscreen = std::env::var_os("YAMUSIQ_PREVIEW_FULLSCREEN").is_some();
+        if std::env::var_os("YAMUSIQ_PREVIEW_NO_LYRICS").is_some() { a.show_lyrics = false; }
+        if let Ok(seconds) = std::env::var("YAMUSIQ_PREVIEW_HEARTS") {
+            a.queue[a.queue_pos.unwrap()].liked = true;
+            a.like_effect = Some((a.current_track().unwrap().id.clone(), std::time::Instant::now() - Duration::from_secs_f64(seconds.parse().unwrap())));
         }
         // Optional long-title fixture for visually checking the card layout.
         if std::env::var_os("YAMUSIQ_PREVIEW_LAYOUT").is_some() {

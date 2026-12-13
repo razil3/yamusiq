@@ -1,4 +1,4 @@
-//! Smaller building blocks: header, frequency bands, thin meters, timeline,
+//! Smaller building blocks: header, thin meters, timeline,
 //! signal trace and the track card.
 
 use ratatui::{
@@ -174,7 +174,7 @@ fn now_playing(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     };
     frame.render_widget(Paragraph::new(icon).alignment(Alignment::Center).style(Style::default().fg(p.accent)), Rect { height: 1, ..area });
     if area.height < 2 { return; }
-    let title = ellipsize(&track.title, usize::from(area.width));
+    let title = ellipsize(&format!("{} - {}", track.title, track.artist), usize::from(area.width));
     frame.render_widget(Paragraph::new(title).alignment(Alignment::Center).style(Style::default().fg(p.accent).add_modifier(Modifier::BOLD)), Rect { y: area.y + 1, height: 1, ..area });
     if area.height < 3 { return; }
     let pos = app.player.position().min(track.duration());
@@ -194,36 +194,6 @@ fn now_playing(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let bar = Rect { x: row.x + elapsed_w + 1, width: area.width - elapsed_w - duration_w - 2, ..row };
     let ratio = if track.duration().is_zero() { 0.0 } else { pos.as_secs_f64() / track.duration().as_secs_f64() };
     thin_bar(buf, bar, ratio, p);
-}
-
-/// Six labelled frequency bands drawn as thin rules with a peak-hold tick.
-pub(super) fn bands(frame: &mut Frame, inner: Rect, app: &App, p: &Palette) {
-    let t = app.lang.t();
-    if inner.width < 12 || inner.height == 0 {
-        return;
-    }
-    let n = app.levels.len().max(1);
-    let rows = usize::from(inner.height).min(t.bands.len());
-    // Spread rows out when there is room so the section breathes.
-    let step = (usize::from(inner.height) / rows.max(1)).clamp(1, 2);
-    let label_w = t.bands.iter().map(|b| text_width(b)).max().unwrap_or(0);
-    let buf = frame.buffer_mut();
-    for (i, label) in t.bands.iter().take(rows).enumerate() {
-        let lo = i * n / t.bands.len();
-        let hi = ((i + 1) * n / t.bands.len()).max(lo + 1).min(n);
-        let span = (hi - lo) as f64;
-        let lvl = (app.levels[lo..hi].iter().sum::<u64>() as f64 / span / 100.0 * 1.2).min(1.0);
-        let peak = (app.peaks[lo..hi].iter().cloned().fold(0.0, f64::max) * 1.2).min(1.0);
-        let y = (i * step) as u16;
-        set_str(buf, inner, 0, y, &format!("{label:>label_w$} "), Style::default().fg(p.muted));
-        let x0 = (label_w + 1) as u16;
-        let bar = Rect { x: inner.x + x0, y: inner.y + y, width: inner.width.saturating_sub(x0), height: 1 };
-        thin_bar(buf, bar, lvl, p);
-        if peak > lvl + 0.02 && bar.width > 0 {
-            let px = ((f64::from(bar.width - 1)) * peak).round() as u16;
-            set(buf, bar, px, 0, "│", Style::default().fg(p.muted));
-        }
-    }
 }
 
 /// `━━━━━━────────` — filled part in copy grey, remainder in the rule colour.
@@ -340,8 +310,8 @@ pub(super) fn info(frame: &mut Frame, inner: Rect, app: &App, p: &Palette) {
                 let mut utf8 = [0; 4];
                 frame.buffer_mut()[(inner.x + (offset + x) as u16, inner.y + y as u16)]
                     .set_symbol(glyph.encode_utf8(&mut utf8)).set_style(Style::default()
-                        .fg(ratatui::style::Color::Rgb(fg, fg, fg))
-                        .bg(ratatui::style::Color::Rgb(bg, bg, bg)));
+                        .fg(p.artwork(fg))
+                        .bg(p.artwork(bg)));
             } }
             let text_y = rows as u16 + 1;
             frame.render_widget(Paragraph::new(lines), Rect {

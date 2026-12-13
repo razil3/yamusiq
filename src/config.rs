@@ -21,7 +21,7 @@ pub struct Config {
     /// Last connectivity mode: "online", "offline" or "local".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
-    /// Color theme: "graphite" (default).
+    /// Color theme: graphite (default), teal, magenta, amber or red.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
     /// The mode was changed by hand at least once.
@@ -82,7 +82,8 @@ impl Config {
 
     /// Resolve the theme from the stored string; defaults to Graphite.
     pub fn theme(&self) -> Theme {
-        self.theme.as_deref()
+        std::env::var("YAMUSIQ_THEME").ok().as_deref()
+            .or(self.theme.as_deref())
             .and_then(Theme::from_id)
             .unwrap_or_default()
     }
@@ -144,6 +145,11 @@ mod tests {
         assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), c);
         let old: Config = serde_json::from_str(r#"{"theme":"mars","lang":"ru"}"#).unwrap();
         assert_eq!(old.lang.as_deref(), Some("ru"));
+        for theme in Theme::ALL {
+            let c = Config { theme: Some(theme.id().into()), ..Config::default() };
+            let restored: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+            assert_eq!(restored.theme.as_deref().and_then(Theme::from_id), Some(theme));
+        }
         assert_eq!(serde_json::from_str::<Config>("{}").unwrap(), Config::default());
     }
 }

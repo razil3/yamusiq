@@ -67,7 +67,7 @@ fn card(frame: &mut Frame, area: Rect, index: usize, app: &App, p: &Palette) {
                     let (ch, fg, _) = preview.cell(x, y, image_width, image_rows);
                     let shade = if focused { fg } else { fg.saturating_sub(18) };
                     frame.buffer_mut()[(image_x + x as u16, inner.y + y as u16)]
-                        .set_char(ch).set_style(Style::default().fg(ratatui::style::Color::Rgb(shade, shade, shade)).bg(p.bg));
+                        .set_char(ch).set_style(Style::default().fg(p.artwork(shade)).bg(p.bg));
                 }
             }
         } else {

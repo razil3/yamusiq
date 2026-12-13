@@ -1,6 +1,6 @@
 [package]
 name = "yamusiq"
-version = "1.4.1"
+version = "1.5.0"
 edition = "2024"
 description = "Keyboard-first Yandex Music client for the terminal: TUI player, lossless streaming, local library"
 license = "MIT"
@@ -8,7 +8,7 @@ repository = "https://github.com/razil3/yamusiq"
 readme = "README.md"
 keywords = ["yandex-music", "music", "tui", "terminal", "player"]
 categories = ["command-line-utilities", "multimedia::audio"]
-include = ["src/**", "Cargo.toml", "Cargo.lock", "README.md", "README.en.md", "docs/preview_ru.png", "docs/linux.md", "docs/guide.md", "docs/build.md", "docs/badges/*.svg", "assets/macos/**", "scripts/*.sh", "scripts/linux.Dockerfile", ".cargo/config.toml"]
+include = ["src/**", "Cargo.toml", "Cargo.lock", "README.md", "README.en.md", "docs/fullscreen.png", "docs/themes.png", "docs/linux.md", "docs/guide.md", "docs/build.md", "docs/themes.md", "docs/badges/*.svg", "assets/macos/**", "scripts/*.sh", "scripts/linux.Dockerfile", ".cargo/config.toml"]
 
 [dependencies]
 anyhow = "1"

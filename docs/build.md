@@ -12,10 +12,10 @@ cd yamusiq
 cargo run --release --locked
 ```
 
-Опубликованную версию 1.4.1 можно установить с crates.io через Cargo:
+Опубликованную версию 1.5.0 можно установить с crates.io через Cargo:
 
 ```sh
-cargo install yamusiq --version 1.4.1 --locked
+cargo install yamusiq --version 1.5.0 --locked
 ```
 
 При `cargo run` и обычном `cargo install` медиакнопки и перемотка работают, но
@@ -39,7 +39,7 @@ sh scripts/bundle.sh target/release/yamusiq dist/yamusiq.app
 `./yamusiq`, сохраняя `.app` рядом.
 
 Имена всех архивов следуют одному шаблону `yamusiq-<версия>-<os>-<арх>.tar.gz`:
-например `yamusiq-1.4.1-macos-arm64.tar.gz` и `yamusiq-1.4.1-linux-amd64.tar.gz`.
+например `yamusiq-1.5.0-macos-arm64.tar.gz` и `yamusiq-1.5.0-linux-amd64.tar.gz`.
 
 ```sh
 # Проверить native .app и архив во временном каталоге, без входа и музыки:

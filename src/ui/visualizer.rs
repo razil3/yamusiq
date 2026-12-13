@@ -20,20 +20,43 @@ use crate::app::{App, Palette};
 use crate::model::format_time;
 use crate::player::PlayerState;
 
-/// Afterglow tone between the rule colour and muted grey.
-const GLOW_MID: Color = Color::Rgb(78, 78, 84);
-
 pub(super) fn draw(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let t = app.lang.t();
     let inner = framed_panel(frame, area, t.lbl_visualizer, t.hint_visualizer, false, p);
     if inner.width < 8 || inner.height < 3 {
         return;
     }
-    scene(frame, inner, app, p);
+    scene(frame, inner, app, p, true, app.like_effect_elapsed());
     lyrics(frame, inner, app, p);
 }
 
-fn scene(frame: &mut Frame, inner: Rect, app: &App, p: &Palette) {
+pub(super) fn ambient(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
+    if !app.visualizer || area.width < 2 || area.height < 2 { return; }
+    let effect = app.like_effect_elapsed();
+    // Keep the live trace distinct from its history. Equal tones smear all
+    // four curves into one shape and hide the motion of the real samples.
+    let quiet = Palette {
+        accent: p.accent,
+        text: p.text,
+        muted: p.glow,
+        glow: p.line,
+        line: super::like_effect::blend(p.bg, p.line, 0.55),
+        ..*p
+    };
+    scene(frame, area, app, &quiet, false, effect);
+}
+
+fn scene(frame: &mut Frame, inner: Rect, app: &App, p: &Palette, readout: bool, effect: Option<f64>) {
+    let (waves, _) = super::like_effect::opacity(effect);
+    let faded = Palette {
+        accent: super::like_effect::blend(p.bg, p.accent, waves),
+        text: super::like_effect::blend(p.bg, p.text, waves),
+        muted: super::like_effect::blend(p.bg, p.muted, waves),
+        glow: super::like_effect::blend(p.bg, p.glow, waves),
+        line: super::like_effect::blend(p.bg, p.line, waves),
+        ..*p
+    };
+    let signal_palette = &faded;
     let w = f64::from(inner.width) * 2.0;
     let h = f64::from(inner.height) * 4.0;
     let state = app.player.state();
@@ -75,7 +98,7 @@ fn scene(frame: &mut Frame, inner: Rect, app: &App, p: &Palette) {
             })
             .collect()
     };
-    let glow_colors = [p.muted, GLOW_MID, p.line];
+    let glow_colors = [signal_palette.muted, signal_palette.glow, signal_palette.line];
     let (live, glow): (Vec<_>, Vec<_>) = match real {
         Some(wave) => (
             scope(wave),
@@ -92,8 +115,11 @@ fn scene(frame: &mut Frame, inner: Rect, app: &App, p: &Palette) {
         Vec::new()
     };
 
-    let trace_color = if state == PlayerState::Playing { p.accent } else { p.text };
-    let (line, muted, bg) = (p.line, p.muted, p.bg);
+    let trace_color = if state == PlayerState::Playing { signal_palette.accent } else { signal_palette.text };
+    let (line, muted, bg) = (signal_palette.line, signal_palette.muted, p.bg);
+    let hearts = super::like_effect::outlines(w, h, effect);
+    let (_, heart_alpha) = super::like_effect::opacity(effect);
+    let heart_color = super::like_effect::blend(p.bg, app.theme.palette().muted, heart_alpha);
     frame.render_widget(
         Canvas::default()
             .marker(Marker::Braille)
@@ -114,9 +140,15 @@ fn scene(frame: &mut Frame, inner: Rect, app: &App, p: &Palette) {
                 for &(x1, y1, x2, y2) in &live {
                     ctx.draw(&CanvasLine { x1, y1, x2, y2, color: trace_color });
                 }
+                if !hearts.is_empty() {
+                    ctx.layer();
+                    ctx.draw(&Points { coords: &hearts, color: heart_color });
+                }
             }),
         inner,
     );
+
+    if !readout { return; }
 
     // Read-outs, top-left. Drawn after the canvas, on the background colour.
     let t_txt = app.lang.t();
@@ -174,7 +206,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 /// centre; the text glides up as `scroll` eases towards the next line.
 /// Distance from the current line sets the tone:
 /// bright now, soft grey next, fading into the background behind.
-fn lyrics(frame: &mut Frame, inner: Rect, app: &App, p: &Palette) {
+pub(super) fn lyrics(frame: &mut Frame, inner: Rect, app: &App, p: &Palette) {
     let t = app.lang.t();
     let Some(track) = app.current_track() else { return };
     let view = app.lyrics.as_ref().filter(|v| v.track_id == track.id);

@@ -78,10 +78,10 @@ fn restore_terminal() {
 
 /// Re-enters the alternate screen after a temporary exit (an interactive
 /// sign-in), restoring raw mode, the background and the window title.
-fn resume_tui() -> Result<()> {
+fn resume_tui(theme: app::Theme) -> Result<()> {
     enable_raw_mode()?;
     execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
-    if let Some(sequence) = background_sequence(app::PALETTE.bg) {
+    if let Some(sequence) = background_sequence(theme.palette().bg) {
         BACKGROUND_CHANGED.store(true, Ordering::Release);
         write!(stdout(), "{sequence}")?;
     }
@@ -344,7 +344,7 @@ fn real_main() -> Result<()> {
     let result = (|| {
         enable_raw_mode()?;
         execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
-        if let Some(sequence) = background_sequence(app::PALETTE.bg) {
+        if let Some(sequence) = background_sequence(config.theme().palette().bg) {
             // Default terminal background also colours terminal-owned padding
             // where OSC 11 is supported. Mark before writing so partial setup
             // failures still attempt the profile-background reset.
@@ -419,6 +419,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
     // system playback when the audio device failed and SimPlayer is in use.
     let mut media = audio_available.then(|| media::Controls::new(cache_dir));
     let mut titled = None;
+    let mut background_theme = theme;
     while !app.should_quit {
         // Closing the mode dialog cancels the online request. A late probe
         // must not reconnect after Escape or replace a newly chosen account.
@@ -452,7 +453,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
                     // run the login flow, then re-enter and redraw.
                     restore_terminal();
                     let result = login::login(lang, None);
-                    resume_tui()?;
+                    resume_tui(app.theme)?;
                     terminal.clear()?;
                     match result {
                         Ok(service) => {
@@ -488,13 +489,21 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
             app.cover_preview = snapshot.track.as_ref().and_then(|track|
                 media.preview().map(|preview| (track.id.clone(), preview)));
         }
+        if app.theme != background_theme {
+            if let Some(sequence) = background_sequence(app.theme.palette().bg) {
+                BACKGROUND_CHANGED.store(true, Ordering::Release);
+                write!(terminal.backend_mut(), "{sequence}")?;
+                terminal.backend_mut().flush()?;
+            }
+            background_theme = app.theme;
+        }
         // Window title follows the interface language.
         if titled != Some(app.lang) {
             execute!(terminal.backend_mut(), SetTitle(app.lang.t().window_title))?;
             titled = Some(app.lang);
         }
         terminal.draw(|frame| ui::draw(frame, &app))?;
-        if event::poll(Duration::from_millis(80))? {
+        if event::poll(Duration::from_millis(20))? {
             match event::read()? {
                 Event::Key(key) => app.on_key(key),
                 Event::Paste(text) => app.on_paste(&text),
@@ -507,6 +516,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, startup: Startup) 
     let _ = app.snapshot().save();
     let mut updated = config.clone();
     updated.lang = Some(app.lang.id().into());
+    updated.theme = Some(app.theme.id().into());
     updated.quality = Some(app.quality_pref.id().into());
     updated.auto_download = Some(app.auto_download);
     updated.mode = Some(app.conn.id().into());
