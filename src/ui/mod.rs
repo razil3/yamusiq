@@ -223,7 +223,7 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let back_hint = if app.can_back_to_search() { Some(t.hint_back_search) }
         else if app.can_back_to_likes() { Some(t.hint_back_likes) }
         else if matches!(app.list, crate::app::ListKind::Playlist(_) | crate::app::ListKind::HomePlaylist(_)) {
-            Some(if app.playlist_parent_is_home() { match app.lang { Lang::Ru => "Shift+← ホーム", Lang::En => "Shift+← Home", Lang::Ja => "Shift+← ホーム" } } else { t.hint_back_playlists })
+            Some(if app.playlist_parent_is_home() { match app.lang { Lang::Ru => "Shift+← Главная", Lang::En => "Shift+← Home", Lang::Ja => "Shift+← ホーム" } } else { t.hint_back_playlists })
         }
         else { None };
     let back_width = if let Some(back_hint) = back_hint { (text_width(back_hint) as u16 + 2).min(area.width.saturating_sub(2)) } else { 0 };
@@ -389,18 +389,25 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
             let cursor = if (app.frame / 5).is_multiple_of(2) { "▏" } else { " " };
             let st = app.search_type;
             let type_label = match st {
-                crate::model::SearchType::Tracks => "♪",
-                crate::model::SearchType::Artists => "♫",
-                crate::model::SearchType::Albums => "◈",
-                crate::model::SearchType::Playlists => "▤",
+                crate::model::SearchType::Tracks => format!("♪ {}", t.search_types[0]),
+                crate::model::SearchType::Artists => format!("♫ {}", t.search_types[1]),
+                crate::model::SearchType::Albums => format!("◈ {}", t.search_types[2]),
+                crate::model::SearchType::Playlists => format!("▤ {}", t.search_types[3]),
             };
             let line = Line::from(vec![
                 Span::styled(format!(" {} {} ", t.search_prompt, type_label), Style::default().fg(p.accent).add_modifier(Modifier::BOLD)),
                 Span::styled(q.clone(), Style::default().fg(p.accent)),
                 Span::styled(cursor, Style::default().fg(p.accent)),
             ]);
+            // Hints must never overwrite the query or its type on narrow terminals.
+            let used = (line.width().saturating_add(2)).min(usize::from(area.width)) as u16;
+            let hint_area = Rect { x: area.x + used, width: area.width - used, ..area };
+            let mut hint = t.hint_search;
+            while text_width(hint) > usize::from(hint_area.width) {
+                hint = hint.rsplit_once(" · ").map_or("", |(prefix, _)| prefix);
+            }
             frame.render_widget(Paragraph::new(line), area);
-            frame.render_widget(Paragraph::new(hint_line(t.hint_search, p)).alignment(Alignment::Right), area);
+            frame.render_widget(Paragraph::new(hint_line(hint, p)).alignment(Alignment::Right), hint_area);
         }
         None => {
             let line = Line::from(vec![
@@ -870,6 +877,30 @@ mod tests {
             let terminal = term(&a, 160, 50);
             if theme != Theme::Graphite {
                 assert!(terminal.backend().buffer().content().iter().all(|c| c.bg == p.bg || c.bg == p.fill));
+            }
+        }
+    }
+
+    #[test]
+    fn search_prompt_shows_localized_type_and_keeps_query_clear_of_hints() {
+        use crate::model::SearchType;
+        let mut a = app();
+        a.query = Some("test".into());
+        for lang in [Lang::Ru, Lang::En, Lang::Ja] {
+            a.lang = lang;
+            for (i, st) in [SearchType::Tracks, SearchType::Artists, SearchType::Albums, SearchType::Playlists].into_iter().enumerate() {
+                a.search_type = st;
+                let label = lang.t().search_types[i];
+                for width in [60, 80, 120, 160] {
+                    let screen = render(&a, width, 40);
+                    // TestBackend retains a blank continuation cell after wide glyphs.
+                    let expected: String = format!("{label} test").chars().map(|c| {
+                        format!("{c}{}", " ".repeat(super::text_width(&c.to_string()).saturating_sub(1)))
+                    }).collect();
+                    assert!(screen.contains(&expected), "{lang:?} {st:?} at {width}");
+                }
+                assert!(render(&a, 160, 40).contains("Ctrl+T"));
+                for width in [0, 1, 20, 30] { let _ = render(&a, width, 10); }
             }
         }
     }
@@ -1554,6 +1585,10 @@ mod tests {
                 assert!(screen.contains(&format!("Playlist: {title}")) || screen.contains(&format!("Плейлист: {title}")));
                 assert!(screen.contains(&a.status.text(lang)));
                 if lang == Lang::En { assert!(!screen.contains(kind.title(Lang::Ru))); }
+                if lang == Lang::Ru {
+                    assert!(screen.contains("Shift+← Главная"));
+                    assert!(!screen.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c)), "Japanese text leaked into Russian UI");
+                }
                 let version = format!("v{}", env!("CARGO_PKG_VERSION"));
                 for y in 0..3 { assert!(!row(y).contains(&version), "no version in the brand"); }
                 assert!(row(2).contains("TEST"), "keep the service name in the brand");

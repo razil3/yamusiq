@@ -573,10 +573,29 @@ pub struct PlaylistDialog {
     pub error: Option<String>,
 }
 
+#[derive(Clone)]
 struct LikesParent {
     entries: Vec<Entry>,
     selected: usize,
     cursor: Option<likes::Cursor>,
+}
+
+#[derive(Clone)]
+struct SectionSnapshot {
+    section: Section,
+    list: ListKind,
+    entries: Vec<Entry>,
+    selected: usize,
+    focus: Focus,
+    status: Status,
+    playlist_parent: Option<(Vec<Entry>, usize)>,
+    playlist_parent_kind: Option<ListKind>,
+    playlist_id: Option<String>,
+    artist_likes_parent: Option<LikesParent>,
+    likes_list: Option<likes::Cursor>,
+    radio_list: Option<radio::Session>,
+    radio_view_generation: Option<u64>,
+    search_parent: Option<Box<SectionSnapshot>>,
 }
 
 pub struct App {
@@ -595,7 +614,7 @@ pub struct App {
     pub section: usize,
     /// `Some` while the search prompt is open.
     pub query: Option<String>,
-    /// Search type filter, cycled with `t` during search.
+    /// Search type filter, cycled with `Ctrl+T` during search.
     pub search_type: SearchType,
     pub link_dialog: Option<LinkDialog>,
     /// The playlist creation dialog.
@@ -629,6 +648,8 @@ pub struct App {
     pub entries: Vec<Entry>,
     pub home: crate::home::Home,
     pub selected: usize,
+    section_history: Vec<SectionSnapshot>,
+    search_parent: Option<SectionSnapshot>,
     playlist_parent: Option<(Vec<Entry>, usize)>,
     playlist_parent_kind: Option<ListKind>,
     /// Stable API identity of the open playlist, separate from its display title.
@@ -753,6 +774,8 @@ impl App {
             entries: Vec::new(),
             home: crate::home::Home::default(),
             selected: 0,
+            section_history: Vec::new(),
+            search_parent: None,
             playlist_parent: None,
             playlist_parent_kind: None,
             playlist_id: None,
@@ -946,8 +969,14 @@ impl App {
             self.toggle_sync();
             return;
         }
+        if self.query.is_some() && code == KeyCode::Left && key.modifiers.contains(KeyModifiers::SHIFT) {
+            self.query = None;
+            self.search_parent = None;
+            self.status = Status::SearchCancelled;
+            return;
+        }
         if self.query.is_some() {
-            self.on_query_key(code);
+            self.on_query_key(code, key.modifiers);
             return;
         }
         if self.help {
@@ -1031,6 +1060,9 @@ impl App {
             KeyCode::Char('D') => self.save_or_remove(),
             KeyCode::Char('?') | KeyCode::Char('h') | KeyCode::F(1) => { self.help = true; self.help_scroll = 0; },
             KeyCode::Char('f') | KeyCode::Char('/') => {
+                if !matches!(self.list, ListKind::Search(_, _)) {
+                    self.search_parent = Some(self.navigation_snapshot());
+                }
                 self.query = Some(String::new());
                 self.status = Status::SearchOpen;
             }
@@ -1041,6 +1073,7 @@ impl App {
                 if self.conn.is_offline() {
                     self.status = Status::UnavailableOffline;
                 } else if let Some(track) = self.action_track().cloned() {
+                    self.remember_navigation();
                     self.await_job(Job::TrackWave { title: format!("{} — {}", track.artist, track.title), track_id: track.id });
                 } else { self.status = Status::NeedTrack; }
             }
@@ -1230,11 +1263,19 @@ impl App {
         }
     }
 
-    fn on_query_key(&mut self, code: KeyCode) {
+    fn on_query_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        if modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(code, KeyCode::Char(c) if latin_key(c).eq_ignore_ascii_case(&'t'))
+        {
+            self.search_type = self.search_type.next();
+            return;
+        }
+        if modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) { return; }
         let Some(query) = self.query.as_mut() else { return };
         match code {
             KeyCode::Esc => {
                 self.query = None;
+                self.search_parent = None;
                 self.status = Status::SearchCancelled;
             }
             KeyCode::Enter => {
@@ -1248,9 +1289,6 @@ impl App {
             }
             KeyCode::Backspace => {
                 query.pop();
-            }
-            KeyCode::Char('t') => {
-                self.search_type = self.search_type.next();
             }
             KeyCode::Char(c) => query.push(c),
             _ => {}
@@ -1374,6 +1412,14 @@ impl App {
             self.status = Status::Loaded(kind, self.entries.len());
             return;
         }
+        if matches!(self.list, ListKind::Search(_, _)) || matches!(self.status, Status::Loading(ListKind::Search(_, _))) {
+            if let Some(parent) = self.search_parent.take() {
+                self.restore_navigation(parent);
+            } else {
+                self.open_section(Section::ALL[self.section]);
+            }
+            return;
+        }
         if let Some(parent) = self.artist_likes_parent.take() {
             self.net.cancel_list();
             self.set_entries(ListKind::Likes, parent.entries);
@@ -1383,7 +1429,75 @@ impl App {
             self.status = Status::Loaded(ListKind::Likes, self.entries.len());
             return;
         }
-        self.back_to_playlists();
+        if matches!(self.list, ListKind::Playlist(_) | ListKind::HomePlaylist(_)) {
+            self.back_to_playlists();
+            return;
+        }
+        if let Some(parent) = self.section_history.pop() {
+            self.restore_navigation(parent);
+            return;
+        }
+        self.net.cancel_list();
+        self.focus = Focus::Nav;
+    }
+
+    fn current_section(&self) -> Section {
+        match self.list {
+            ListKind::Overview | ListKind::HomePlaylist(_) => Section::Home,
+            ListKind::Wave | ListKind::TrackWave(_) => Section::Wave,
+            ListKind::Likes => Section::Likes,
+            ListKind::Cached => Section::Cached,
+            ListKind::Cache => Section::Cache,
+            ListKind::Local => Section::Local,
+            ListKind::Playlists | ListKind::Playlist(_) => Section::Playlists,
+            _ => Section::ALL[self.section],
+        }
+    }
+
+    fn navigation_snapshot(&self) -> SectionSnapshot {
+        SectionSnapshot {
+            section: self.current_section(),
+            list: self.list.clone(),
+            entries: self.entries.clone(),
+            selected: self.selected,
+            focus: self.focus,
+            status: self.status.clone(),
+            playlist_parent: self.playlist_parent.clone(),
+            playlist_parent_kind: self.playlist_parent_kind.clone(),
+            playlist_id: self.playlist_id.clone(),
+            artist_likes_parent: self.artist_likes_parent.clone(),
+            likes_list: self.likes_list.clone(),
+            radio_list: self.radio_list.clone(),
+            radio_view_generation: self.radio_view_generation,
+            search_parent: self.search_parent.clone().map(Box::new),
+        }
+    }
+
+    fn remember_navigation(&mut self) {
+        self.section_history.push(self.navigation_snapshot());
+        if self.section_history.len() > 32 { self.section_history.remove(0); }
+    }
+
+    fn restore_navigation(&mut self, parent: SectionSnapshot) {
+        self.net.cancel_list();
+        self.home.loading = false;
+        self.set_entries(parent.list, parent.entries);
+        self.section = Section::ALL.iter().position(|s| *s == parent.section).unwrap_or(0);
+        let max = if self.list == ListKind::Overview { 2 } else { self.entries.len().saturating_sub(1) };
+        self.selected = parent.selected.min(max);
+        self.focus = parent.focus;
+        self.status = match parent.status {
+            Status::Loading(_) | Status::SearchOpen => Status::Loaded(self.list.clone(), self.entries.len()),
+            status => status,
+        };
+        self.playlist_parent = parent.playlist_parent;
+        self.playlist_parent_kind = parent.playlist_parent_kind;
+        self.playlist_id = parent.playlist_id;
+        self.artist_likes_parent = parent.artist_likes_parent;
+        self.likes_list = parent.likes_list;
+        self.radio_list = parent.radio_list;
+        self.radio_view_generation = parent.radio_view_generation;
+        self.search_parent = parent.search_parent.map(|parent| *parent);
     }
 
     fn back_to_playlists(&mut self) {
@@ -1483,6 +1597,8 @@ impl App {
             self.home = crate::home::Home::default();
         }
         self.conn = mode;
+        self.section_history.clear();
+        self.search_parent = None;
         self.service = service;
         self.net = Worker::spawn(self.service.clone_boxed());
         self.mode_dialog = None;
@@ -1496,6 +1612,7 @@ impl App {
             // Returning online lands on Home, where the catalogue shows.
             Mode::Online => self.open_section(Section::Home),
         }
+        self.section_history.clear();
     }
 
     /// Whether the current list is the playlists index (not a single playlist).
@@ -1703,6 +1820,9 @@ impl App {
         if !self.section_available(section) {
             self.status = Status::UnavailableOffline;
             return;
+        }
+        if self.current_section() != section {
+            self.remember_navigation();
         }
         if let Some(i) = Section::ALL.iter().position(|s| *s == section) {
             self.section = i;
@@ -2678,6 +2798,8 @@ impl App {
                 selected: self.selected,
                 cursor: self.likes_list.clone(),
             });
+        } else if !matches!(self.list, ListKind::Artist(_) | ListKind::ArtistAll(_)) {
+            self.remember_navigation();
         }
         self.await_job(Job::Artist { track, all });
     }
@@ -4606,6 +4728,93 @@ mod tests {
     }
 
     #[test]
+    fn search_back_survives_nested_result_and_another_section() {
+        let mut a = app();
+        press_wait(&mut a, KeyCode::Char('l'));
+        let likes = a.entries.clone();
+        let cursor = a.likes_list.clone();
+        press(&mut a, KeyCode::Char('f'));
+        a.search_type = SearchType::Albums;
+        type_str(&mut a, "Coast");
+        press_wait(&mut a, KeyCode::Enter);
+        // Fake catalogue has no albums: provide a typed result, without I/O.
+        a.entries = vec![Entry::Album(crate::model::Album {
+            id: "album1".into(), title: "Coast".into(), artist: "Artist".into(),
+            year: 2026, track_count: 3, cover_uri: None,
+        })];
+        a.focus = Focus::List;
+        press_wait(&mut a, KeyCode::Enter);
+        assert!(matches!(a.list, ListKind::Album(_)));
+        press_wait(&mut a, KeyCode::Char('p'));
+        a.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        assert!(matches!(a.list, ListKind::Album(_)));
+        a.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        assert!(matches!(a.list, ListKind::Search(_, _)));
+        a.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        assert_eq!(a.list, ListKind::Likes);
+        assert_eq!(a.entries, likes);
+        assert_eq!(a.likes_list, cursor);
+    }
+
+    #[test]
+    fn search_back_cancels_loading_and_keeps_home_card_selection() {
+        let mut a = app();
+        a.home.loaded = true;
+        a.focus = Focus::List;
+        a.selected = 2;
+        press(&mut a, KeyCode::Char('f'));
+        a.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        assert!(a.query.is_none());
+        assert_eq!(a.selected, 2);
+        press(&mut a, KeyCode::Char('f'));
+        type_str(&mut a, "test");
+        press(&mut a, KeyCode::Enter);
+        a.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        settle(&mut a);
+        assert_eq!(a.list, ListKind::Overview);
+        assert_eq!(a.selected, 2);
+        assert!(!matches!(a.status, Status::Loading(_)));
+    }
+
+    #[test]
+    fn shift_left_returns_from_search_to_the_originating_section() {
+        let mut a = app();
+        press_wait(&mut a, KeyCode::Char('l'));
+        press(&mut a, KeyCode::Down);
+        let parent_entries = a.entries.clone();
+        let parent_selected = a.selected;
+        press(&mut a, KeyCode::Char('f'));
+        type_str(&mut a, "neon");
+        press_wait(&mut a, KeyCode::Enter);
+        assert!(matches!(a.list, ListKind::Search(_, _)));
+        press(&mut a, KeyCode::Left);
+        assert!(matches!(a.list, ListKind::Search(_, _)), "plain left is not back");
+        a.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        assert_eq!(a.list, ListKind::Likes);
+        assert_eq!(a.entries, parent_entries);
+        assert_eq!(a.selected, parent_selected);
+        assert_eq!(a.section, Section::ALL.iter().position(|s| *s == Section::Likes).unwrap());
+    }
+
+    #[test]
+    fn shift_left_walks_back_through_sections_and_restores_selection() {
+        let mut a = app();
+        press_wait(&mut a, KeyCode::Char('l'));
+        press(&mut a, KeyCode::Down);
+        let likes = a.entries.clone();
+        let likes_selected = a.selected;
+        press_wait(&mut a, KeyCode::Char('p'));
+        assert_eq!(a.list, ListKind::Playlists);
+        a.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        assert_eq!(a.list, ListKind::Likes);
+        assert_eq!(a.entries, likes);
+        assert_eq!(a.selected, likes_selected);
+        a.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        assert_eq!(a.list, ListKind::Overview);
+        assert_eq!(a.section, 0);
+    }
+
+    #[test]
     fn shift_left_returns_to_the_selected_playlist_without_stopping() {
         let fake = FakeService::parked();
         let gate = fake.gate();
@@ -4684,6 +4893,28 @@ mod tests {
         assert!(a.query.is_none());
         assert_eq!(a.entries.len(), 3);
         assert_eq!(a.focus, Focus::List);
+    }
+
+    #[test]
+    fn search_type_changes_only_with_ctrl_t_and_preserves_query() {
+        let mut a = app();
+        press(&mut a, KeyCode::Char('f'));
+        type_str(&mut a, "test Тест");
+        assert_eq!(a.query.as_deref(), Some("test Тест"));
+        assert_eq!(a.search_type, SearchType::Tracks);
+        for expected in [SearchType::Artists, SearchType::Albums, SearchType::Playlists, SearchType::Tracks] {
+            a.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+            assert_eq!(a.search_type, expected);
+            assert_eq!(a.query.as_deref(), Some("test Тест"));
+        }
+        // The shortcut also works on the corresponding Russian-layout key.
+        a.on_key(KeyEvent::new(KeyCode::Char('е'), KeyModifiers::CONTROL));
+        assert_eq!(a.search_type, SearchType::Artists);
+        a.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT));
+        assert_eq!(a.query.as_deref(), Some("test Тест"));
+        assert_eq!(a.search_type, SearchType::Artists);
+        press(&mut a, KeyCode::Esc);
+        assert!(a.query.is_none());
     }
 
     #[test]
@@ -5407,7 +5638,7 @@ mod tests {
         let mut a = app();
         a.conn = Mode::Offline;
         a.query = Some("anything".into());
-        a.on_query_key(KeyCode::Enter);
+        a.on_query_key(KeyCode::Enter, KeyModifiers::NONE);
         assert!(matches!(a.status, Status::Loaded(ListKind::Search(_, _), 0)));
         assert!(!a.net.is_busy(), "offline search must not reach the server");
     }
@@ -5593,7 +5824,7 @@ mod tests {
         a.conn = Mode::Local;
         a.local = vec![local_track("/music/Кино/Звезда.flac", "Звезда", "Кино")];
         a.query = Some("звез".into());
-        a.on_query_key(KeyCode::Enter);
+        a.on_query_key(KeyCode::Enter, KeyModifiers::NONE);
         assert!(matches!(a.status, Status::Loaded(ListKind::Search(_, _), 1)));
         assert!(!a.net.is_busy(), "local search never reaches the server");
     }
