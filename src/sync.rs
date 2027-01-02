@@ -55,15 +55,24 @@ impl Sync {
         let mut out = Vec::new();
         if self.cancelled { return out; }
         while out.len() < want {
-            let Some(track) = self.pending.pop_front() else { break };
+            let Some(track) = self.pending.front() else { break };
             if lib.is_saved(&track.id) {
+                self.pending.pop_front();
                 self.saved += 1; // saved meanwhile (e.g. by hand)
                 continue;
             }
             if lib.is_downloading(&track.id) {
-                self.in_flight.insert(track.id.clone()); // already running (auto-download)
+                // Adopting an existing download consumes no additional slot.
+                let track = self.pending.pop_front().unwrap();
+                self.in_flight.insert(track.id);
                 continue;
             }
+            // Recompute the union after every adoption/new request. `want` is
+            // only a caller's upper bound, never permission to exceed PARALLEL.
+            if self.free_slots(lib) == 0 {
+                break;
+            }
+            let track = self.pending.pop_front().unwrap();
             self.in_flight.insert(track.id.clone());
             out.push(track);
         }
@@ -76,10 +85,25 @@ impl Sync {
             self.failed += 1;
         }
     }
+}
 
+/// How many slots remain after combining active audio and link requests.
+fn available_slots(
+    active: impl IntoIterator<Item = String>,
+    in_flight: impl IntoIterator<Item = String>,
+) -> usize {
+    let mut union: HashSet<String> = active.into_iter().collect();
+    union.extend(in_flight);
+    PARALLEL.saturating_sub(union.len())
+}
+
+impl Sync {
     /// How many slots are free for new downloads.
     pub fn free_slots(&self, lib: &Library) -> usize {
-        PARALLEL.saturating_sub(lib.active().max(self.in_flight.len()))
+        available_slots(
+            lib.active_ids().map(str::to_owned),
+            self.in_flight.iter().cloned(),
+        )
     }
 
     /// CLI callers have no UI thread and may fetch links synchronously.
@@ -152,6 +176,23 @@ mod tests {
         sync.cancel();
         assert!(sync.next_batch(&lib, PARALLEL).is_empty());
         assert!(sync.is_done());
+    }
+
+    #[test]
+    fn free_slots_counts_distinct_ids_across_the_two_active_sets() {
+        assert_eq!(
+            available_slots(
+                ["auto-1".to_owned(), "auto-2".to_owned()],
+                ["auto-2".to_owned(), "sync-1".to_owned()],
+            ),
+            0,
+            "overlap counts once and disjoint work counts too",
+        );
+        assert_eq!(
+            available_slots(["auto-1".to_owned()], ["auto-1".to_owned()]),
+            1,
+            "the same track occupies one slot",
+        );
     }
 
     #[test]

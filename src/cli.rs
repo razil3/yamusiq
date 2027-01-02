@@ -103,7 +103,7 @@ pub fn remove_all(lib: &mut Library, yes: bool) -> Result<()> {
         }
     }
     let (n, freed) = lib.remove_all()?;
-    println!("Удалено треков: {n}, освобождено {}.", gb(freed));
+    println!("Удалено треков: {n}, объём файлов {}.", gb(freed));
     Ok(())
 }
 
@@ -162,6 +162,9 @@ pub fn download_fav(service: &dyn MusicService, lib: &mut Library, quality: Qual
         eprintln!();
     }
     println!("Готово: сохранено {}, ошибок {}.", sync.saved, sync.failed);
+    if sync.failed > 0 {
+        bail!("синхронизация завершилась с ошибками: {}", sync.failed);
+    }
     Ok(())
 }
 
@@ -178,5 +181,12 @@ mod tests {
         assert_eq!(parse_size(" 750 mb ").unwrap(), 750_000_000);
         assert!(parse_size("lots").is_err(), "no unit is rejected");
         assert!(parse_size("10").is_err(), "a bare number is ambiguous");
+    }
+
+    #[test]
+    fn download_fav_returns_error_when_downloads_fail() {
+        let service = crate::testing::FakeService::default();
+        let mut library = Library::disabled();
+        assert!(download_fav(&service, &mut library, Quality::Lossless).is_err());
     }
 }

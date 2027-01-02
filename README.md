@@ -7,7 +7,7 @@
 [![Rust](docs/badges/rust.svg)](https://www.rust-lang.org/)
 [![crates.io](docs/badges/cargo.svg)](https://crates.io/crates/yamusiq)
 
-[English](README.en.md) · **1.5.1**
+[English](README.en.md) · **1.5.2**
 
 **Яндекс Музыка в терминале.** Плеер с управлением с клавиатуры для macOS и Linux: музыка, тексты и живой визуализатор — без браузера.
 

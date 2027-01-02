@@ -128,6 +128,13 @@ pub(super) fn header(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
         None => (Default::default(), Default::default()),
     };
     let live = app.player.state() == PlayerState::Playing;
+    let queue_label = quiet(&fill(t.lbl_queue, &[&format!("{}/{}", app.queue_pos.map_or(0, |i| i + 1), app.queue.len())]));
+    let mode = quiet(app.mode.label(app.lang));
+    let mode_label = if app.player.is_simulated_output() {
+        format!("{mode} · {}", t.simulator_badge)
+    } else {
+        mode.to_owned()
+    };
     let summary = vec![
         Line::from(vec![
             Span::styled(if live { "● " } else { "○ " }, Style::default().fg(if live { p.accent } else { p.muted })),
@@ -135,11 +142,7 @@ pub(super) fn header(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
         ]),
         Line::from(Span::styled(format!("{} / {}", format_time(pos), format_time(dur)), Style::default().fg(p.text))),
         Line::from(Span::styled(
-            format!(
-                "{} · {}",
-                quiet(&fill(t.lbl_queue, &[&format!("{}/{}", app.queue_pos.map_or(0, |i| i + 1), app.queue.len())])),
-                quiet(app.mode.label(app.lang))
-            ),
+            format!("{queue_label} · {mode_label}"),
             Style::default().fg(p.muted),
         )),
     ];
@@ -177,7 +180,10 @@ fn now_playing(frame: &mut Frame, area: Rect, app: &App, p: &Palette) {
     let title = ellipsize(&format!("{} - {}", track.title, track.artist), usize::from(area.width));
     frame.render_widget(Paragraph::new(title).alignment(Alignment::Center).style(Style::default().fg(p.accent).add_modifier(Modifier::BOLD)), Rect { y: area.y + 1, height: 1, ..area });
     if area.height < 3 { return; }
-    let pos = app.player.position().min(track.duration());
+    let pos = track.known_duration().map_or_else(
+        || app.player.position(),
+        |duration| app.player.position().min(duration),
+    );
     let elapsed = format_time(pos);
     let duration = format_time(track.duration());
     let elapsed_w = text_width(&elapsed) as u16;

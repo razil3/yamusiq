@@ -173,12 +173,12 @@ fn choose_service(
     }
 }
 
-fn open_library() -> library::Library {
-    let Some(root) = library::Library::default_root() else { return library::Library::disabled() };
+fn open_library() -> Result<library::Library> {
+    let Some(root) = library::Library::default_root() else { return Ok(library::Library::disabled()) };
     if let Some(old) = library::Library::migrate_legacy(&root) {
         eprintln!("yamusiq: медиатека перенесена из {} в {}", old.display(), root.display());
     }
-    library::Library::open(root)
+    library::Library::try_open(root)
 }
 
 /// The cache location and shared budget, or `None` when caching is off.
@@ -223,7 +223,8 @@ fn real_main() -> Result<()> {
         }
     }
     if skip_value {
-        eprintln!("yamusiq: --cache-size требует значение, например --cache-size 1GB\n\n{}", cli::USAGE);
+        let missing = args.last().map(String::as_str).unwrap_or("--cache-size");
+        eprintln!("yamusiq: {missing} требует значение\n\n{}", cli::USAGE);
         std::process::exit(2);
     }
     let cache_size_arg = args
@@ -291,7 +292,7 @@ fn real_main() -> Result<()> {
     // One-shot actions run without the player and exit.
     let actions = ["--remove-all-downloaded", "--download-fav", "--download-to-music"];
     if actions.iter().any(|a| has(a)) {
-        let mut lib = open_library();
+        let mut lib = open_library()?;
         if !lib.enabled() {
             anyhow::bail!("не удалось определить папку медиатеки");
         }
@@ -324,14 +325,15 @@ fn real_main() -> Result<()> {
         // Browsing still works without an audio device; playback keeps time only.
         Err(e) => (Box::new(SimPlayer::default()), Some(format!("{e:#}"))),
     };
-    let mut library = open_library();
-    // Downloads run without a controlling terminal (so the title shows
-    // yamusiq, not ffmpeg); the app stops them itself on exit.
+    let mut library = open_library()?;
+    // Downloads run without a controlling terminal; the app retains ownership
+    // and stops/reaps its children on exit.
     library.set_detached(true);
     let cache_dir = cache_dir(&config);
-    let mut cache = cache_dir
-        .clone()
-        .map_or_else(library::Library::disabled, |dir| library::Library::open_cache(dir.root, dir.capacity));
+    let mut cache = match cache_dir.clone() {
+        Some(dir) => library::Library::try_open_cache(dir.root, dir.capacity)?,
+        None => library::Library::disabled(),
+    };
     cache.set_detached(true);
 
     let default_hook = std::panic::take_hook();

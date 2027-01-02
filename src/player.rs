@@ -36,6 +36,10 @@ pub trait Player {
     fn position(&self) -> Duration;
     /// True once the current track has played to its end.
     fn finished(&self) -> bool;
+    /// A safe, user-facing decoder error, if playback failed.
+    fn playback_error(&self) -> Option<String> { None }
+    /// True when playback is only simulated because audio output is unavailable.
+    fn is_simulated_output(&self) -> bool { false }
     /// Jump to `to` (clamped to the track), keeping play/pause state.
     fn seek(&mut self, to: Duration);
     /// Real-time spectrum and waveform, if this player produces audio.
@@ -89,6 +93,8 @@ impl Player for SimPlayer {
         self.volume = volume.min(100);
     }
 
+    fn is_simulated_output(&self) -> bool { true }
+
     fn state(&self) -> PlayerState {
         match (self.loaded, self.started.is_some()) {
             (false, _) => PlayerState::Stopped,
@@ -99,18 +105,18 @@ impl Player for SimPlayer {
 
     fn position(&self) -> Duration {
         let pos = self.base + self.started.map_or(Duration::ZERO, |s| s.elapsed());
-        pos.min(self.duration)
+        if self.duration.is_zero() { pos } else { pos.min(self.duration) }
     }
 
     fn finished(&self) -> bool {
-        self.loaded && self.position() >= self.duration
+        self.loaded && !self.duration.is_zero() && self.position() >= self.duration
     }
 
     fn seek(&mut self, to: Duration) {
         if !self.loaded {
             return;
         }
-        self.base = to.min(self.duration);
+        self.base = if self.duration.is_zero() { to } else { to.min(self.duration) };
         if self.started.is_some() {
             self.started = Some(Instant::now());
         }
@@ -147,6 +153,18 @@ mod tests {
             album_id: None,
             artist_id: None, cover_uri: None,
         }
+    }
+
+    #[test]
+    fn unknown_duration_simulation_advances_and_allows_seek_without_finishing() {
+        let mut p = SimPlayer::default();
+        p.play(&track(0), None);
+        p.seek(Duration::from_secs(40));
+        p.advance(Duration::from_secs(5));
+        assert!(p.position() >= Duration::from_secs(45));
+        assert!(!p.finished());
+        p.toggle_pause();
+        assert_eq!(p.state(), PlayerState::Paused);
     }
 
     #[test]

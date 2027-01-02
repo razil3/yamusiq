@@ -1221,6 +1221,19 @@ mod tests {
     }
 
     #[test]
+    fn unknown_duration_header_preserves_elapsed_time() {
+        let mut a = playing_at(42);
+        a.queue[a.queue_pos.unwrap()].duration_secs = 0;
+        let term = term(&a, 130, 40);
+        let buffer = term.backend().buffer();
+        let progress: String = (0..130).map(|x| buffer[(x, 2)].symbol()).collect();
+        assert!(progress.contains("0:42"), "centre header keeps elapsed time: {progress}");
+        let summary: String = (0..130).map(|x| buffer[(x, 1)].symbol()).collect();
+        assert!(summary.contains("0:42 / 0:00"), "summary keeps elapsed time: {summary}");
+        assert!(!progress.contains('━'), "unknown duration has no made-up progress");
+    }
+
+    #[test]
     fn visualizer_centres_track_title_without_lyrics_but_not_when_hidden() {
         let mut a = playing_at(10);
         for width in [30, 80] {

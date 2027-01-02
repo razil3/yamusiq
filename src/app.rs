@@ -841,7 +841,7 @@ impl App {
         match command {
             Command::Seek(position) => {
                 if let Some(track) = self.current_track() {
-                    self.player.seek(position.min(track.duration()));
+                    self.player.seek(track.known_duration().map_or(position, |duration| position.min(duration)));
                     if let Some(view) = self.lyrics.as_mut() { view.manual = None; }
                 }
             }
@@ -896,7 +896,7 @@ impl App {
             position: self.pending_resume.map(|(_, at)| at).unwrap_or_else(|| self.player.position()),
             can_play: track.is_some() || self.selected_track().is_some(),
             can_navigate: track.is_some(),
-            can_seek: track.is_some_and(|t| !t.duration().is_zero())
+            can_seek: track.is_some()
                 && self.player.state() != PlayerState::Stopped
                 && !self.net.loading_stream() && !self.likes_waiting && !self.radio_waiting,
             offline: self.conn.is_offline(),
@@ -2580,8 +2580,14 @@ impl App {
         let Some(i) = pos else { return };
         let track = self.queue[i].clone();
         let saved_at = if s.position_secs.is_finite() { s.position_secs.max(0.0) } else { 0.0 };
-        let at = Duration::from_secs_f64(saved_at.min(track.duration().as_secs_f64()));
-        let at = if at + Duration::from_secs(3) < track.duration() { at } else { Duration::ZERO };
+        let at = Duration::try_from_secs_f64(saved_at).unwrap_or_default();
+        let at = match track.known_duration() {
+            Some(duration) => {
+                let clamped = at.min(duration);
+                if clamped + Duration::from_secs(3) < duration { clamped } else { Duration::ZERO }
+            }
+            None => at,
+        };
         self.net.cancel_playback();
         self.player.stop();
         self.pending_quality = None;
@@ -3118,7 +3124,10 @@ impl App {
             self.request_radio_list_more_with_status(false);
         }
         self.update_radio_clock();
-        if self.player.finished() {
+        if let Some(error) = self.player.playback_error() {
+            self.player.stop();
+            self.status = Status::StreamFailed(error);
+        } else if self.player.finished() {
             self.advance(false);
         }
         if self.radio.is_some() && self.queue_pos.is_some_and(|i| self.queue.len().saturating_sub(i + 1) <= 3) {
@@ -3138,6 +3147,9 @@ impl App {
         let playing = self.current_track().map(|t| t.id.clone());
         self.cache.set_pinned(playing.as_deref());
         let _ = self.cache.poll();
+        if let Err(error) = self.cache.reconcile_missing() {
+            self.status = Status::SaveError(format!("кэш: {error:#}"));
+        }
         if let Some(sync) = self.sync.as_mut() {
             let slots = sync.free_slots(&self.library);
             for track in sync.next_batch(&self.library, slots) {
@@ -4301,7 +4313,7 @@ mod tests {
         press_wait(&mut a, KeyCode::Char('w'));
         press_wait(&mut a, KeyCode::Enter);
         let mut saved = a.snapshot();
-        for position in [0.0, a.current_track().unwrap().duration_secs as f64 - 1.0] {
+        for position in [0.0, a.current_track().unwrap().duration_secs as f64 - 1.0, f64::MAX] {
             saved.position_secs = position;
             let mut b = app();
             b.restore(serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap());
@@ -4309,6 +4321,22 @@ mod tests {
             assert_eq!(b.player.state(), PlayerState::Paused);
             assert_eq!(b.player.position().as_secs(), 0);
         }
+    }
+
+    #[test]
+    fn oversized_saved_position_resets_even_when_duration_is_unknown() {
+        let mut a = app();
+        press_wait(&mut a, KeyCode::Char('w'));
+        press_wait(&mut a, KeyCode::Enter);
+        let mut saved = a.snapshot();
+        let position = saved.queue_pos.unwrap();
+        saved.queue[position].duration_secs = 0;
+        saved.position_secs = f64::MAX;
+        let mut b = app();
+        b.restore(saved);
+        settle(&mut b);
+        assert_eq!(b.player.state(), PlayerState::Paused);
+        assert_eq!(b.player.position().as_millis(), 0);
     }
 
     #[test]

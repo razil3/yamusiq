@@ -46,8 +46,12 @@ struct Shared {
     gain: AtomicU32,
     /// The current decoder reached end of input.
     eof: AtomicBool,
-    /// Bumped on every (re)start; stale decoder threads notice and exit.
+    /// Serializes generation checks with queue/EOF updates.
+    protocol: Mutex<()>,
+    /// Bumped on every (re)start while holding `protocol`.
     generation: AtomicU64,
+    /// Safe playback failure for the UI; never contains decoder stderr/URL.
+    error: Mutex<Option<String>>,
 }
 
 pub struct AudioPlayer {
@@ -55,7 +59,7 @@ pub struct AudioPlayer {
     _stream: cpal::Stream,
     rate: u32,
     channels: u16,
-    child: Option<crate::detach::Proc>,
+    child: Mutex<Option<crate::detach::Proc>>,
     source: Option<String>,
     start: Duration,
     duration: Duration,
@@ -74,33 +78,29 @@ impl AudioPlayer {
             bail!("ffmpeg не найден в PATH (brew install ffmpeg)");
         }
         let device = cpal::default_host().default_output_device().context("нет устройства вывода звука")?;
-        let supported = device.default_output_config().context("устройство вывода не отдаёт конфигурацию")?;
-        if supported.sample_format() != cpal::SampleFormat::F32 {
-            bail!("неподдерживаемый формат вывода {:?} (нужен f32)", supported.sample_format());
-        }
-        let config = supported.config();
-        let (rate, channels) = (config.sample_rate, config.channels);
+        let configs = device.supported_output_configs().context("устройство вывода не отдаёт конфигурации")?;
+        let mut configs: Vec<_> = configs.collect();
+        configs.sort_by_key(|c| sample_rank(c.sample_format()));
         let shared = Arc::new(Shared::default());
         shared.gain.store(1.0f32.to_bits(), Ordering::Relaxed);
-
-        let cb = Arc::clone(&shared);
-        let ch = usize::from(channels);
-        let stream = device
-            .build_output_stream::<f32, _, _>(
-                config,
-                move |out: &mut [f32], _| fill_output(&cb, out, ch),
-                |_err| {}, // device errors surface as silence; the UI keeps running
-                None,
-            )
-            .context("не удалось открыть аудиопоток")?;
-        stream.play().context("не удалось запустить аудиопоток")?;
+        let mut opened = None;
+        for supported in configs {
+            let config = supported.with_max_sample_rate().config();
+            if let Ok(stream) = build_stream(&device, config, supported.sample_format(), Arc::clone(&shared))
+                && stream.play().is_ok()
+            {
+                opened = Some((stream, config.sample_rate, config.channels));
+                break;
+            }
+        }
+        let (stream, rate, channels) = opened.context("не удалось открыть и запустить поддерживаемый аудиоформат")?;
 
         Ok(Self {
             shared,
             _stream: stream,
             rate,
             channels,
-            child: None,
+            child: Mutex::new(None),
             source: None,
             start: Duration::ZERO,
             duration: Duration::ZERO,
@@ -112,11 +112,14 @@ impl AudioPlayer {
     }
 
     fn kill_decoder(&mut self) {
+        let _protocol = self.shared.protocol.lock().unwrap();
         self.shared.generation.fetch_add(1, Ordering::SeqCst);
-        if let Some(mut child) = self.child.take() {
+        if let Some(mut child) = self.child.lock().unwrap().take() {
             child.kill();
         }
         self.shared.queue.lock().unwrap().clear();
+        self.shared.eof.store(false, Ordering::SeqCst);
+        *self.shared.error.lock().unwrap() = None;
     }
 
     /// (Re)start decoding the current source at `at`.
@@ -125,12 +128,16 @@ impl AudioPlayer {
         let Some(source) = self.source.clone() else { return };
         let generation = self.shared.generation.load(Ordering::SeqCst);
         self.shared.eof.store(false, Ordering::SeqCst);
+        *self.shared.error.lock().unwrap() = None;
         self.shared.played.store(0, Ordering::SeqCst);
         self.shared.tap.lock().unwrap().clear();
         self.start = at;
         match spawn_decoder(&source, at, self.rate, self.channels, Arc::clone(&self.shared), generation) {
-            Ok(child) => self.child = Some(child),
-            Err(_) => self.shared.eof.store(true, Ordering::SeqCst),
+            Ok(child) => *self.child.lock().unwrap() = Some(child),
+            Err(_) => {
+                *self.shared.error.lock().unwrap() = Some("не удалось запустить декодер аудио".into());
+                self.shared.eof.store(true, Ordering::SeqCst);
+            }
         }
     }
 }
@@ -141,10 +148,44 @@ impl Drop for AudioPlayer {
     }
 }
 
+fn sample_rank(format: cpal::SampleFormat) -> u8 {
+    match format {
+        cpal::SampleFormat::F32 => 0, cpal::SampleFormat::F64 => 1,
+        cpal::SampleFormat::I16 => 2, cpal::SampleFormat::U16 => 3,
+        cpal::SampleFormat::I32 => 4, cpal::SampleFormat::U32 => 5,
+        cpal::SampleFormat::I8 => 6, cpal::SampleFormat::U8 => 7,
+        cpal::SampleFormat::I64 => 8, cpal::SampleFormat::U64 => 9,
+        _ => 20,
+    }
+}
+
+fn build_typed_stream<T>(device: &cpal::Device, config: cpal::StreamConfig, shared: Arc<Shared>) -> Result<cpal::Stream>
+where T: cpal::SizedSample + cpal::FromSample<f32> {
+    let channels = usize::from(config.channels);
+    Ok(device.build_output_stream::<T, _, _>(
+        config,
+        move |out: &mut [T], _| fill_output(&shared, out, channels),
+        |_err| {},
+        None,
+    )?)
+}
+
+fn build_stream(device: &cpal::Device, config: cpal::StreamConfig, format: cpal::SampleFormat, shared: Arc<Shared>) -> Result<cpal::Stream> {
+    macro_rules! build { ($t:ty) => { build_typed_stream::<$t>(device, config, shared) }; }
+    match format {
+        cpal::SampleFormat::F32 => build!(f32), cpal::SampleFormat::F64 => build!(f64),
+        cpal::SampleFormat::I16 => build!(i16), cpal::SampleFormat::U16 => build!(u16),
+        cpal::SampleFormat::I32 => build!(i32), cpal::SampleFormat::U32 => build!(u32),
+        cpal::SampleFormat::I8 => build!(i8), cpal::SampleFormat::U8 => build!(u8),
+        cpal::SampleFormat::I64 => build!(i64), cpal::SampleFormat::U64 => build!(u64),
+        _ => bail!("unsupported audio format"),
+    }
+}
+
 /// Audio callback: pull from the queue, apply gain, tap a mono copy.
-fn fill_output(shared: &Shared, out: &mut [f32], ch: usize) {
+fn fill_output<T: cpal::SizedSample + cpal::FromSample<f32>>(shared: &Shared, out: &mut [T], ch: usize) {
     if shared.paused.load(Ordering::Relaxed) {
-        out.fill(0.0);
+        out.fill(T::from_sample(0.0));
         return;
     }
     let gain = f32::from_bits(shared.gain.load(Ordering::Relaxed));
@@ -155,15 +196,31 @@ fn fill_output(shared: &Shared, out: &mut [f32], ch: usize) {
         let mut mono = 0.0;
         for c in 0..ch {
             let s = queue.pop_front().unwrap_or(0.0);
-            out[f * ch + c] = s * gain;
+            out[f * ch + c] = T::from_sample(s * gain);
             mono += s;
         }
         tap.push_back(mono / ch as f32);
     }
-    out[frames * ch..].fill(0.0);
+    out[frames * ch..].fill(T::from_sample(0.0));
     let excess = tap.len().saturating_sub(TAP_LEN);
     tap.drain(..excess);
     shared.played.fetch_add(frames as u64, Ordering::Relaxed);
+}
+
+/// Atomically checks the generation and publishes PCM to its queue.
+fn publish_pcm(shared: &Shared, generation: u64, samples: impl IntoIterator<Item = f32>) -> bool {
+    let _protocol = shared.protocol.lock().unwrap();
+    if shared.generation.load(Ordering::SeqCst) != generation { return false; }
+    shared.queue.lock().unwrap().extend(samples);
+    true
+}
+
+/// Atomically marks EOF only if this decoder still owns the active generation.
+fn publish_eof(shared: &Shared, generation: u64) -> bool {
+    let _protocol = shared.protocol.lock().unwrap();
+    if shared.generation.load(Ordering::SeqCst) != generation { return false; }
+    shared.eof.store(true, Ordering::SeqCst);
+    true
 }
 
 /// Runs `ffmpeg … -f f32le -` and feeds its output into `shared.queue` from a
@@ -179,8 +236,8 @@ fn spawn_decoder(source: &str, at: Duration, rate: u32, channels: u16, shared: A
         cmd.args(["-ss", &format!("{:.3}", at.as_secs_f64())]);
     }
     cmd.args(["-i", source, "-vn", "-f", "f32le", "-ac", &channels.to_string(), "-ar", &rate.to_string(), "-"]);
-    // Orphaned, without a terminal: the window title keeps showing yamusiq,
-    // not "yamusiq ▸ ffmpeg"; the player kills the decoder itself.
+    // Detached from the controlling terminal, but retained as an owned child
+    // so the player can safely terminate and reap this decoder.
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let (child, stdout) = crate::detach::Proc::spawn(&mut cmd, true).context("запуск ffmpeg")?;
     let mut stdout = stdout.context("ffmpeg без stdout")?;
@@ -200,8 +257,14 @@ fn spawn_decoder(source: &str, at: Duration, rate: u32, channels: u16, shared: A
                 continue;
             }
             match stdout.read(&mut buf) {
-                Ok(0) | Err(_) => {
+                Ok(0) => {
+                    publish_eof(&shared, generation);
+                    return;
+                }
+                Err(_) => {
+                    let _protocol = shared.protocol.lock().unwrap();
                     if current() {
+                        *shared.error.lock().unwrap() = Some("ошибка чтения аудиодекодера".into());
                         shared.eof.store(true, Ordering::SeqCst);
                     }
                     return;
@@ -210,10 +273,7 @@ fn spawn_decoder(source: &str, at: Duration, rate: u32, channels: u16, shared: A
                     carry.extend_from_slice(&buf[..n]);
                     let whole = carry.len() / 4 * 4;
                     let samples = carry[..whole].as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b));
-                    if !current() {
-                        return;
-                    }
-                    shared.queue.lock().unwrap().extend(samples);
+                    if !publish_pcm(&shared, generation, samples) { return; }
                     if whole > 0 && first_pcm {
                         first_pcm = false;
                         crate::timing::record("audio.first_pcm", started.elapsed());
@@ -272,6 +332,8 @@ impl Player for AudioPlayer {
         self.sim.set_volume(volume);
     }
 
+    fn is_simulated_output(&self) -> bool { false }
+
     fn state(&self) -> PlayerState {
         if self.simulated {
             return self.sim.state();
@@ -288,22 +350,39 @@ impl Player for AudioPlayer {
             return self.sim.position();
         }
         let played = self.shared.played.load(Ordering::Relaxed) as f64 / f64::from(self.rate.max(1));
-        (self.start + Duration::from_secs_f64(played)).min(self.duration.max(self.start))
+        let position = self.start + Duration::from_secs_f64(played);
+        if self.duration.is_zero() { position } else { position.min(self.duration.max(self.start)) }
     }
 
     fn finished(&self) -> bool {
         if self.simulated {
             return self.sim.finished();
         }
-        self.loaded && self.shared.eof.load(Ordering::SeqCst) && self.shared.queue.lock().unwrap().is_empty()
+        if !self.loaded || !self.shared.eof.load(Ordering::SeqCst) || !self.shared.queue.lock().unwrap().is_empty() {
+            return false;
+        }
+        let mut child = self.child.lock().unwrap();
+        let Some(proc) = child.as_mut() else { return false };
+        match proc.try_wait() {
+            Ok(Some(status)) if status.success() => true,
+            Ok(Some(_)) | Err(_) => {
+                *self.shared.error.lock().unwrap() = Some("декодер завершился с ошибкой; проверьте аудиофайл или поток".into());
+                false
+            }
+            Ok(None) => false,
+        }
+    }
+
+    fn playback_error(&self) -> Option<String> {
+        self.shared.error.lock().unwrap().clone()
     }
 
     fn seek(&mut self, to: Duration) {
         if self.simulated {
             self.sim.seek(to);
         } else if self.loaded {
-            let limit = self.duration.saturating_sub(Duration::from_secs(1));
-            self.restart(to.min(limit));
+            let target = if self.duration.is_zero() { to } else { to.min(self.duration.saturating_sub(Duration::from_secs(1))) };
+            self.restart(target);
         }
     }
 
@@ -343,14 +422,14 @@ mod tests {
 
         let shared = Arc::new(Shared::default());
         let mut child = spawn_decoder(wav.to_str().unwrap(), Duration::from_millis(200), 48_000, 2, Arc::clone(&shared), 0).unwrap();
-        // The decoder is not our descendant and has no controlling terminal,
-        // so the terminal doesn't list it ("yamusiq ▸ ffmpeg").
+        // The decoder remains our owned child but runs in another session,
+        // so it has no controlling terminal and the PID stays waitable.
         let ppid = {
             let out = Command::new("ps").args(["-o", "ppid=", "-p", &child.id().to_string()]).output().unwrap();
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
         if !ppid.is_empty() {
-            assert_ne!(ppid, std::process::id().to_string(), "ffmpeg must not be our child");
+            assert_eq!(ppid, std::process::id().to_string(), "ffmpeg remains an owned child");
         }
         let ps = |field: &str, pid: u32| {
             let out = Command::new("ps").args(["-o", &format!("{field}="), "-p", &pid.to_string()]).output().unwrap();
@@ -384,6 +463,47 @@ mod tests {
         assert!((20..=28).contains(&peak), "440 Hz should sit mid-low, got band {peak}");
         assert!(a.level > 0.3);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn stale_generation_cannot_publish_pcm_or_eof_after_restart() {
+        let shared = Shared::default();
+        let old = shared.generation.load(Ordering::SeqCst);
+        {
+            let _protocol = shared.protocol.lock().unwrap();
+            shared.generation.fetch_add(1, Ordering::SeqCst);
+            shared.queue.lock().unwrap().clear();
+            shared.eof.store(false, Ordering::SeqCst);
+        }
+        assert!(!publish_pcm(&shared, old, [0.25, 0.5]));
+        assert!(!publish_eof(&shared, old));
+        assert!(shared.queue.lock().unwrap().is_empty());
+        assert!(!shared.eof.load(Ordering::SeqCst));
+        let current = shared.generation.load(Ordering::SeqCst);
+        assert!(publish_pcm(&shared, current, [0.75]));
+        assert!(publish_eof(&shared, current));
+        assert_eq!(shared.queue.lock().unwrap().as_slices().0, [0.75]);
+        assert!(shared.eof.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn output_conversion_handles_common_integer_and_float_formats() {
+        let shared = Shared::default();
+        shared.gain.store(1.0f32.to_bits(), Ordering::Relaxed);
+        shared.queue.lock().unwrap().extend([-1.0, 0.0, 1.0]);
+        let mut i16_out = [0i16; 3];
+        fill_output(&shared, &mut i16_out, 1);
+        assert_eq!(i16_out, [i16::MIN, 0, i16::MAX]);
+
+        shared.queue.lock().unwrap().extend([-1.0, 0.0, 1.0]);
+        let mut u16_out = [0u16; 3];
+        fill_output(&shared, &mut u16_out, 1);
+        assert_eq!(u16_out, [0, u16::MAX / 2 + 1, u16::MAX]);
+
+        shared.queue.lock().unwrap().extend([-0.25, 0.5]);
+        let mut f64_out = [0.0f64; 2];
+        fill_output(&shared, &mut f64_out, 1);
+        assert_eq!(f64_out, [-0.25, 0.5]);
     }
 
     #[test]

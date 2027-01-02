@@ -12,10 +12,10 @@ cd yamusiq
 cargo run --release --locked
 ```
 
-Опубликованную версию 1.5.1 можно установить с crates.io через Cargo:
+Опубликованную версию 1.5.2 можно установить с crates.io через Cargo:
 
 ```sh
-cargo install yamusiq --version 1.5.1 --locked
+cargo install yamusiq --version 1.5.2 --locked
 ```
 
 При `cargo run` и обычном `cargo install` медиакнопки и перемотка работают, но
@@ -34,12 +34,13 @@ sh scripts/bundle.sh target/release/yamusiq dist/yamusiq.app
 проверке плеера на физическом Mac с macOS 11.
 
 Каталог вывода `bundle.sh` должен быть новым. Локальная сборка и release CI
-используют один путь: `dist.sh` → `pack.sh` → `bundle.sh`. Каждый архив содержит
-`yamusiq.app` и консольный launcher `yamusiq`; из распакованного архива запускайте
-`./yamusiq`, сохраняя `.app` рядом.
+macOS используют один путь: `dist.sh` → `pack.sh` → `bundle.sh`. Каждый macOS-архив
+содержит `yamusiq.app` и консольный launcher `yamusiq`; из распакованного архива
+запускайте `./yamusiq`, сохраняя `.app` рядом. Linux-архивы собирает `dist-linux.sh`;
+launcher `yamusiq` запускается вместе с соседним `libexec/`.
 
 Имена всех архивов следуют одному шаблону `yamusiq-<версия>-<os>-<арх>.tar.gz`:
-например `yamusiq-1.5.1-macos-arm64.tar.gz` и `yamusiq-1.5.1-linux-amd64.tar.gz`.
+например `yamusiq-1.5.2-macos-arm64.tar.gz` и `yamusiq-1.5.2-linux-amd64.tar.gz`.
 
 ```sh
 # Проверить native .app и архив во временном каталоге, без входа и музыки:
@@ -61,10 +62,13 @@ arm64 и universal дополнительно запускаются с `--versi
 Workflow `bundle-smoke.yml` проверяет PR и `master`: тесты Rust, раскладку окна,
 native-архив и отклонение намеренно повреждённых bundle. `release.yml` запускается
 по тегу `v*`, требует совпадения тега с Cargo-версией и публикует только успешно
-проверенные архивы arm64, x86_64 и universal. Release notes остаются пустыми для
-ручного заполнения.
+проверенные macOS-архивы arm64, x86_64 и universal, а также Linux amd64 и arm64.
+Release notes остаются пустыми для ручного заполнения.
 
 Тесты: `cargo test --locked`; проверки стиля: `cargo clippy --locked --all-targets -- -D warnings`.
+Регрессионные тесты упаковки требуют путь к нативному бинарнику:
+`cargo build --release --locked && sh scripts/test-packaging.sh target/release/yamusiq`.
+Раскладка окна: `node --test scripts/test-window-layout.cjs`.
 Живые проверки API не входят в обычный запуск тестов и требуют отдельного осознанного запуска. Текстовый дамп отрисованного экрана: `cargo test dump_screen -- --ignored --nocapture` (`YAMUSIQ_DUMP_AT=<секунды>` задаёт позицию воспроизведения).
 
 ## Карта исходников

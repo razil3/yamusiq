@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::library::{enforce_dir_capacity, CacheDir};
+use crate::library::{CacheDir, enforce_shared_cache_capacity};
 
 pub(super) type Bytes = Arc<[u8]>;
 const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -30,7 +30,9 @@ pub(super) fn image_url(uri: &str) -> Option<String> {
         || !url.username().is_empty()
         || url.password().is_some()
         || url.port().is_some()
-        || url.query().is_some_and(|q| q.is_empty() || q.len() > 20 || !q.bytes().all(|b| b.is_ascii_digit()))
+        || url
+            .query()
+            .is_some_and(|q| q.is_empty() || q.len() > 20 || !q.bytes().all(|b| b.is_ascii_digit()))
         || url.fragment().is_some()
         || !matches!(
             url.host_str()?,
@@ -202,7 +204,10 @@ impl Disk {
         if std::fs::rename(&tmp, &path).is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
-        enforce_dir_capacity(&self.root, self.capacity, &[]);
+        // Covers and audio consume one budget; sweep from the common cache root.
+        if let Some(root) = self.root.parent() {
+            enforce_shared_cache_capacity(root, self.capacity);
+        }
     }
 }
 
@@ -224,7 +229,10 @@ impl Loader {
             .timeout_connect(Duration::from_secs(3))
             .timeout(Duration::from_secs(6))
             .build();
-        let disk = cache.map(|cache| Disk { root: cache.root.join("covers"), capacity: cache.capacity });
+        let disk = cache.map(|cache| Disk {
+            root: cache.root.join("covers"),
+            capacity: cache.capacity,
+        });
         Self::build(move |url| download(&agent, url), disk)
     }
     #[cfg(test)]
@@ -232,8 +240,17 @@ impl Loader {
         Self::build(fetch, None)
     }
     #[cfg(test)]
-    pub(super) fn with_disk(cache: CacheDir, fetch: impl Fn(&str) -> Option<Bytes> + Send + 'static) -> Self {
-        Self::build(fetch, Some(Disk { root: cache.root.join("covers"), capacity: cache.capacity }))
+    pub(super) fn with_disk(
+        cache: CacheDir,
+        fetch: impl Fn(&str) -> Option<Bytes> + Send + 'static,
+    ) -> Self {
+        Self::build(
+            fetch,
+            Some(Disk {
+                root: cache.root.join("covers"),
+                capacity: cache.capacity,
+            }),
+        )
     }
     fn build(fetch: impl Fn(&str) -> Option<Bytes> + Send + 'static, disk: Option<Disk>) -> Self {
         let shared = Arc::new(Shared::default());
@@ -348,14 +365,23 @@ mod tests {
 
     #[test]
     fn playlist_artwork_accepts_only_numeric_cache_versions_on_the_same_cdn() {
-        assert_eq!(image_url("music-avatars.music.yandex.net/get-music-user-playlist/1/a/%%?1730453320815").as_deref(),
-            Some("https://music-avatars.music.yandex.net/get-music-user-playlist/1/a/600x600?1730453320815"));
+        assert_eq!(
+            image_url(
+                "music-avatars.music.yandex.net/get-music-user-playlist/1/a/%%?1730453320815"
+            )
+            .as_deref(),
+            Some(
+                "https://music-avatars.music.yandex.net/get-music-user-playlist/1/a/600x600?1730453320815"
+            )
+        );
         for uri in [
             "music-avatars.music.yandex.net/get-music-user-playlist/1/a/%%?redirect=https://evil.test",
             "music-avatars.music.yandex.net/get-music-user-playlist/1/a/%%?123&host=evil.test",
             "evil.test/get-music-user-playlist/1/a/%%?123",
             "music-avatars.music.yandex.net/other/1/a/%%?123",
-        ] { assert!(image_url(uri).is_none()); }
+        ] {
+            assert!(image_url(uri).is_none());
+        }
     }
 
     #[test]
@@ -428,7 +454,9 @@ mod tests {
             let url = format!("http://{}/cover", listener.local_addr().unwrap());
             let server = std::thread::spawn(move || {
                 let (mut stream, _) = listener.accept().unwrap();
-                stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
                 let mut request = Vec::new();
                 while !request.ends_with(b"\r\n\r\n") {
                     let mut byte = [0];
@@ -436,20 +464,34 @@ mod tests {
                     request.push(byte[0]);
                     assert!(request.len() < 8192);
                 }
-                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", image.len()).unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    image.len()
+                )
+                .unwrap();
                 stream.write_all(&image).unwrap();
             });
-            let agent = ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(3)).build();
+            let agent = ureq::AgentBuilder::new()
+                .redirects(0)
+                .timeout(Duration::from_secs(3))
+                .build();
             let mut loader = super::super::PreviewLoader {
                 preview: None,
                 loader: Some(Loader::with_fetch(move |_| download(&agent, &url))),
                 cache: None,
             };
-            loader.request(Some("avatars.yandex.net/get-music-content/fixture/%%"), false);
+            loader.request(
+                Some("avatars.yandex.net/get-music-content/fixture/%%"),
+                false,
+            );
             let deadline = Instant::now() + Duration::from_secs(3);
             while loader.preview.is_none() {
                 loader.poll();
-                assert!(Instant::now() < deadline, "HTTP image never reached the preview");
+                assert!(
+                    Instant::now() < deadline,
+                    "HTTP image never reached the preview"
+                );
                 std::thread::sleep(Duration::from_millis(2));
             }
             let preview = loader.preview.unwrap();
@@ -480,7 +522,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("yamusiq-covers-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let cache = CacheDir { root: dir.clone(), capacity: 1_000_000 };
+        let cache = CacheDir {
+            root: dir.clone(),
+            capacity: 1_000_000,
+        };
         let image = crate::cover::tests::encoded_fixture(image::ImageFormat::Png);
         let uri = "avatars.yandex.net/get-music-content/disk/%%";
 
@@ -499,7 +544,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert_eq!(fetched.load(Ordering::SeqCst), 1);
-        assert!(dir.join("covers").read_dir().unwrap().next().is_some(), "the cover was stored on disk");
+        assert!(
+            dir.join("covers").read_dir().unwrap().next().is_some(),
+            "the cover was stored on disk"
+        );
 
         // Offline, a fresh loader reads the file and never calls the network.
         let counter = fetched.clone();
@@ -514,7 +562,10 @@ mod tests {
                 assert!(bytes.is_some(), "the cached cover is served offline");
                 break;
             }
-            assert!(Instant::now() < deadline, "offline cover never loaded from disk");
+            assert!(
+                Instant::now() < deadline,
+                "offline cover never loaded from disk"
+            );
             std::thread::sleep(Duration::from_millis(2));
         }
         assert_eq!(fetched.load(Ordering::SeqCst), 1, "offline must not fetch");

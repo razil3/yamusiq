@@ -7,13 +7,13 @@
 [![Rust](docs/badges/rust.svg)](https://www.rust-lang.org/)
 [![crates.io](docs/badges/cargo.svg)](https://crates.io/crates/yamusiq)
 
-[Русский](README.md) · **Version 1.5.1**
+[Русский](README.md) · **Version 1.5.2**
 
 Keyboard-first Yandex Music terminal client for macOS (Apple Silicon / Intel) and Linux (amd64 / arm64).
 
-![yamusiq — color themes and interface](docs/fullscreen.png)
+![yamusiq — fullscreen player with lyrics](docs/fullscreen.png)
 
-![yamusiq — fullscreen player with lyrics](docs/themes.png)
+![yamusiq — color themes and interface](docs/themes.png)
 
 ## Quick install
 
@@ -70,7 +70,7 @@ Rerun the same install command to update. Your settings and music library are pr
 
 | Variable | Purpose |
 | --- | --- |
-| `YAMUSIQ_VERSION=v1.5.1` | Install a specific release instead of the latest |
+| `YAMUSIQ_VERSION=v1.5.2` | Install a specific release instead of the latest |
 | `YAMUSIQ_BIN_DIR` | Directory for the `yamusiq` command |
 | `YAMUSIQ_APP_DIR` | Parent directory for the macOS `.app` or Linux installations |
 | `YAMUSIQ_INSTALL_DEPS=1` / `0` | Allow / refuse missing dependency installation without a prompt |
@@ -78,7 +78,7 @@ Rerun the same install command to update. Your settings and music library are pr
 With `curl … | sh`, set variables on the `sh` command, for example:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | YAMUSIQ_VERSION=v1.5.1 sh
+curl -fsSL https://raw.githubusercontent.com/razil3/yamusiq/master/scripts/install.sh | YAMUSIQ_VERSION=v1.5.2 sh
 ```
 
 The installer does not install Homebrew itself; visit [brew.sh](https://brew.sh/)
@@ -104,7 +104,7 @@ Command-line options:
 | Option | What it does |
 | --- | --- |
 | `--download-all` / `--dont-download-all` | Turn on/off (and remember) the mode where every track that starts playing is also saved locally; shown as `⇣ авто` in the footer |
-| `--download-fav` | Sync favourites without the UI: download every liked track not yet saved, with a progress bar, then exit (Ctrl-C stops; partial files are cleaned up on the next start) |
+| `--download-fav` | Sync favourites without the UI: download every liked track not yet saved, with a progress bar, then exit (Ctrl-C stops; partial files are cleaned up on the next start; failed tracks produce a nonzero exit code) |
 | `--download-to-music` | Build a browsable copy of the saved tracks in `~/Music/yamusiq` (`<Artist>/<Artist> — <Title>`). It uses hard links, so no extra space; repeated runs add only what is new |
 | `--remove-all-downloaded` | Delete everything saved, after a confirmation; add `--yes` for scripts |
 
@@ -159,7 +159,7 @@ Hotkeys also work with the Russian keyboard layout active (e.g. `а` = `f`, `ц`
 
 Local library: `D` saves a track as a tagged audio file under `~/Library/yamusiq/<Artist>/<Artist> — <Title>.<ext>`. It is deliberately kept out of `~/Music`; set `YAMUSIQ_LIBRARY` to change the location. A library from earlier versions in `~/Music/yamusiq` is moved there on first start. The file is saved in the selected quality and remuxed without re-encoding, so FLAC stays bit-exact. Saved tracks show `⇣` next to the title, appear under "Saved" (`d`) and play from disk, which is instant and works offline. The index is `library.json` in the library folder. Lossless favourites take about 25 MB per track on average, so check the size before a full sync of a large Favourites list.
 
-While running, yamusiq sets the window title to "yamusiq · музыка в консоли" (or "yamusiq · music in the console" in English) and restores your previous title on exit. FFmpeg runs as an orphan process: it is not a descendant of yamusiq and has no controlling terminal, so Terminal does not list it ("yamusiq ▸ ffmpeg"). yamusiq stops it itself. Terminal.app still adds the working folder, the process name and the window size by itself. To turn them off, open Settings → Profiles → Window (and Tab) → Title and untick "Working directory or document", "Active process name" and "Dimensions".
+While running, yamusiq sets the window title to "yamusiq · музыка в консоли" (or "yamusiq · music in the console" in English) and restores your previous title on exit. FFmpeg runs in its own session without a controlling terminal. yamusiq retains ownership of the child process and reaps it on exit; Terminal may still include it in the active process title. Terminal.app still adds the working folder, the process name and the window size by itself. To turn them off, open Settings → Profiles → Window (and Tab) → Title and untick "Working directory or document", "Active process name" and "Dimensions".
 
 `⌥⇧D` arrives as Alt+Shift+D when the terminal sends Option as Meta (iTerm2: Profiles → Keys → "Option key: Esc+"). Without Meta, macOS sends `Î` on the US layout; yamusiq accepts that too.
 
@@ -206,10 +206,10 @@ cd yamusiq
 cargo run --release --locked
 ```
 
-Install the published 1.5.1 release from crates.io with Cargo:
+Install the published 1.5.2 release from crates.io with Cargo:
 
 ```sh
-cargo install yamusiq --version 1.5.1 --locked
+cargo install yamusiq --version 1.5.2 --locked
 ```
 
 Plain `cargo run` / `cargo install` support commands and seeking but not
@@ -227,12 +227,13 @@ is `.cargo/config.toml`; packaging checks it against `LSMinimumSystemVersion`
 and every Mach-O slice. This checks build metadata, not actual playback on a
 physical Mac running macOS 11.
 
-Local builds and release CI use the same pipeline: `dist.sh` → `pack.sh` →
-`bundle.sh`. Each archive contains `yamusiq.app` and a console launcher named
+Local macOS builds and release CI use the same pipeline: `dist.sh` → `pack.sh` →
+`bundle.sh`. Each macOS archive contains `yamusiq.app` and a console launcher named
 `yamusiq`. Run `./yamusiq` from an extracted archive, keeping the adjacent `.app`.
+Linux archives use `dist-linux.sh`; keep the `yamusiq` launcher beside `libexec/`.
 
 Every archive follows one naming scheme, `yamusiq-<version>-<os>-<arch>.tar.gz`:
-for example `yamusiq-1.5.1-macos-arm64.tar.gz` and `yamusiq-1.5.1-linux-amd64.tar.gz`.
+for example `yamusiq-1.5.2-macos-arm64.tar.gz` and `yamusiq-1.5.2-linux-amd64.tar.gz`.
 
 ```sh
 # Native bundle and archive smoke test in a temporary directory; no account/audio:
@@ -254,8 +255,8 @@ publish a release.
 `bundle-smoke.yml` checks PRs and `master`: Rust tests, terminal window layout,
 a native archive and rejection of deliberately damaged bundles. `release.yml`
 runs on `v*` tags, requires the tag to match the Cargo version, and publishes
-only verified arm64, x86_64 and universal archives. Release notes stay empty for
-manual editing.
+verified macOS arm64, x86_64 and universal archives plus Linux amd64 and arm64
+archives. Release notes stay empty for manual editing.
 
 Tests: `cargo test --locked`; lint: `cargo clippy --locked --all-targets -- -D warnings`. Live API checks require a separate, deliberate invocation. Text dump of the rendered screen: `cargo test dump_screen -- --ignored --nocapture` (`YAMUSIQ_DUMP_AT=<seconds>` picks the playback position).
 

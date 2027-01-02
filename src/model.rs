@@ -23,8 +23,14 @@ pub struct Track {
 }
 
 impl Track {
+    /// Zero duration is the persisted/API-compatible marker for unknown.
     pub fn duration(&self) -> Duration {
         Duration::from_secs(u64::from(self.duration_secs))
+    }
+
+    /// Known media duration, or `None` when metadata could not determine it.
+    pub fn known_duration(&self) -> Option<Duration> {
+        (self.duration_secs != 0).then(|| self.duration())
     }
 
 }
